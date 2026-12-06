@@ -345,14 +345,6 @@ class SessionController(context: Context) {
         }
     }
 
-    fun prepareSwitchTo3D() {
-        stopSessionInternals()
-        val cur = _uiState.value
-        val nextScreen = if (cur.session != null) AppScreen.CHARACTER_SELECT else AppScreen.LOGIN
-        worldStore.reset("Switched to 3D Play Mode")
-        _uiState.update { it.copy(screen = nextScreen, activeCharacter = null) }
-    }
-
     fun logout() {
         val session = _uiState.value.session
         stopSessionInternals()

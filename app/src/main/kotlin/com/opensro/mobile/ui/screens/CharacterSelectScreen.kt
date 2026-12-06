@@ -44,7 +44,6 @@ fun CharacterSelectScreen(
     uiState: AppUiState,
     onRefreshRoster: () -> Unit,
     onEnterCharacter: (CharacterSummary) -> Unit,
-    onLaunch3DMode: () -> Unit,
     onLogout: () -> Unit,
 ) {
     Scaffold(
@@ -67,13 +66,6 @@ fun CharacterSelectScreen(
                     }
                 },
                 actions = {
-                    OutlinedButton(
-                        onClick = onLaunch3DMode,
-                        border = BorderStroke(1.dp, SroColors.Border),
-                        modifier = Modifier.padding(end = 4.dp),
-                    ) {
-                        Text("3D", color = SroColors.Azure, fontWeight = FontWeight.Bold)
-                    }
                     IconButton(onClick = onRefreshRoster, enabled = !uiState.loadingRoster) {
                         if (uiState.loadingRoster) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -112,7 +104,7 @@ fun CharacterSelectScreen(
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("No characters found on this account.", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Create a character in 3D Play Mode first, then refresh here to launch the native bot & radar.",
+                            "Create a character on opensro.online first, then refresh here to enter the unified 3D/2D world.",
                             style = MaterialTheme.typography.bodySmall,
                             color = SroColors.TextSecondary,
                         )

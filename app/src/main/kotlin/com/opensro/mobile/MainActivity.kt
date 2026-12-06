@@ -1,7 +1,6 @@
 package com.opensro.mobile
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -40,14 +39,12 @@ class MainActivity : ComponentActivity() {
                         onRefreshServers = controller::refreshServers,
                         onSelectServer = controller::selectServer,
                         onSignIn = controller::login,
-                        onLaunch3DMode = ::launch3DPlayMode,
                         onDismissCrashLog = controller::dismissCrashLog,
                     )
                     AppScreen.CHARACTER_SELECT -> CharacterSelectScreen(
                         uiState = uiState,
                         onRefreshRoster = controller::refreshRoster,
                         onEnterCharacter = { ch -> controller.enterWorldNative(ch.name) },
-                        onLaunch3DMode = ::launch3DPlayMode,
                         onLogout = controller::logout,
                     )
                     AppScreen.WORLD -> MainDashboardScreen(
@@ -55,6 +52,7 @@ class MainActivity : ComponentActivity() {
                         worldStore = controller.worldStore,
                         botState = botState,
                         catalog = controller.worldDataCatalog,
+                        navRepository = controller.navRepository,
                         onSelectEntity = controller::selectEntity,
                         onAttackEntity = controller::attackEntity,
                         onWalkToPoint = controller.botEngine::walkToPoint,
@@ -83,18 +81,11 @@ class MainActivity : ComponentActivity() {
                         onUpdateBotConfig = controller.botEngine::updateConfig,
                         onSendChat = controller::sendChat,
                         onReconnect = controller::reconnectNative,
-                        onLaunch3DMode = ::launch3DPlayMode,
                         onDisconnectToRoster = controller::disconnectToRoster,
                     )
                 }
             }
         }
-    }
-
-    private fun launch3DPlayMode() {
-        val controller = (application as OpenSroApplication).sessionController
-        controller.prepareSwitchTo3D()
-        startActivity(Intent(this, Play3DActivity::class.java))
     }
 
     private fun requestNotificationPermissionIfNeeded() {

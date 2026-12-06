@@ -60,7 +60,6 @@ fun LoginScreen(
     onRefreshServers: () -> Unit,
     onSelectServer: (String) -> Unit,
     onSignIn: (username: String, password: String, serverId: String, rememberUsername: Boolean) -> Unit,
-    onLaunch3DMode: () -> Unit,
     onDismissCrashLog: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -88,7 +87,7 @@ fun LoginScreen(
                     color = SroColors.Gold,
                 )
                 Text(
-                    text = "v2.0.1 Pure Native Engine • Protocol ${ProtocolConstants.PROTOCOL_VERSION}",
+                    text = "v2.1 Pure Native 3D/2D Engine • Protocol ${ProtocolConstants.PROTOCOL_VERSION}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SroColors.TextSecondary,
                 )
@@ -298,22 +297,8 @@ fun LoginScreen(
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
-                    Text("Sign In (Native Engine)", fontWeight = FontWeight.Bold)
+                    Text("Sign In (Unified 3D/2D Engine)", fontWeight = FontWeight.Bold)
                 }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            OutlinedButton(
-                onClick = onLaunch3DMode,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SroColors.Azure),
-                border = BorderStroke(1.dp, SroColors.Border),
-            ) {
-                Text("Open 3D Play Mode (WebGPU)", fontWeight = FontWeight.SemiBold)
             }
         }
     }

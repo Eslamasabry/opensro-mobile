@@ -51,6 +51,7 @@ import com.opensro.core.bot.BotConfig
 import com.opensro.core.bot.BotMode
 import com.opensro.core.bot.BotRuntimeState
 import com.opensro.core.bot.TownStage
+import com.opensro.core.nav.NavRepository
 import com.opensro.core.nav.SpotMatch
 import com.opensro.core.nav.WorldDataCatalog
 import com.opensro.core.protocol.TransportPhase
@@ -67,6 +68,7 @@ fun MainDashboardScreen(
     worldStore: WorldStateStore,
     botState: BotRuntimeState,
     catalog: WorldDataCatalog,
+    navRepository: NavRepository,
     onSelectEntity: (Long?) -> Unit,
     onAttackEntity: (Long) -> Unit,
     onWalkToPoint: (WorldPoint) -> Unit,
@@ -82,7 +84,6 @@ fun MainDashboardScreen(
     onUpdateBotConfig: ((BotConfig) -> BotConfig) -> Unit,
     onSendChat: (Int, String) -> Unit,
     onReconnect: () -> Unit,
-    onLaunch3DMode: () -> Unit,
     onDisconnectToRoster: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -138,13 +139,6 @@ fun MainDashboardScreen(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(
-                                onClick = onLaunch3DMode,
-                                border = BorderStroke(1.dp, SroColors.Border),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text("3D", color = SroColors.Azure, fontWeight = FontWeight.Bold)
-                            }
                             IconButton(onClick = onDisconnectToRoster) {
                                 Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "Back to roster", tint = SroColors.Crimson)
                             }
@@ -272,8 +266,8 @@ fun MainDashboardScreen(
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.MyLocation, contentDescription = "Radar") },
-                    label = { Text("Radar") },
+                    icon = { Icon(Icons.Rounded.MyLocation, contentDescription = "World") },
+                    label = { Text("World") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -308,10 +302,11 @@ fun MainDashboardScreen(
                 .padding(padding),
         ) {
             when (selectedTab) {
-                0 -> RadarTab(
+                0 -> WorldViewportTab(
                     worldState = worldState,
                     botState = botState,
                     catalog = catalog,
+                    navRepository = navRepository,
                     onSelectEntity = onSelectEntity,
                     onAttackEntity = onAttackEntity,
                     onWalkToPoint = onWalkToPoint,
