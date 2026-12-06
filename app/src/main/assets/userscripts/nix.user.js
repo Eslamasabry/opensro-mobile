@@ -272,7 +272,7 @@ const DEFAULT_PROFILE = {
     rotations: { normal: [], champion: [], giant: [], party: [], elite: [], unique: [] },
     fallbackToNormal: true, normalAttack: true, buffs: [], imbue: null, buffSwap: false, buffAuto: true, buffSets: [], spirit: false,
     imbueBeforeAttack: true, berserkClasses: { normal: false, champion: false, giant: true, giantParty: false, party: false, elite: false, unique: false, titan: false }, berserkCornered: 0,
-    minMpPct: 0, castGapMs: 350,
+    minMpPct: 0, castGapMs: 350, sbotRotation: false, // mobile fork: round-robin rotation (lean-controller.js)
   },
   potion: {
     enabled: true, speedScroll: false, repairHammer: { on: false, pct: 50 }, hp: { on: true, pct: 60 }, mp: { on: true, pct: 40 },

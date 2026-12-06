@@ -9328,6 +9328,12 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });
+test('mobile fork: the sBot rotation switch survives a profile reload', () => {
+  const f = fixture();
+  f.Settings.profile.macro.sbotRotation = true; f.Settings.saveProfile();
+  f.Settings.useCharacter(f.Settings.profileKey.replace(/^profile:/, '') === 'default' ? '' : f.Settings.profileKey.replace(/^profile:/, ''));
+  assert.equal(f.Settings.profile.macro.sbotRotation, true);
+});
 test('mobile fork: sBot rotation goes round-robin and waits for the last action', () => {
   const f = fixture(), M = f.Settings.profile.macro;
   M.rotations.normal = [{ id: 1, group: 1 }, { id: 2, group: 2 }, { id: 3, group: 3 }];
