@@ -253,10 +253,7 @@ class OpenSroTransport(
             return
         }
 
-        if (frame.opcode > Opcodes.MAX_RESERVED_OPCODE &&
-            frame.opcode != Opcodes.OP_STREAM_ACK &&
-            frame.opcode != Opcodes.OP_TRANSPORT_REPORT
-        ) {
+        if (frame.opcode > Opcodes.MAX_RESERVED_OPCODE) {
             val pos = streamPosition.incrementAndGet()
             _events.tryEmit(ProtocolEvent.FrameObserved(frame.opcode, bytes.size, pos))
             if (bytes.size >= ProtocolConstants.STREAM_ACK_LARGE_FRAME_BYTES) {
@@ -276,6 +273,16 @@ class OpenSroTransport(
                 }
             }
             Opcodes.OP_ENTER_WORLD_RESULT -> handleEnterWorldResult(epoch, frame.payload)
+            Opcodes.SHOP_CATALOG_CONTROL -> {
+                runCatching {
+                    WorldPacketDecoders.decodeShopCatalogControl(frame.payload)
+                }.getOrNull()?.let { _events.tryEmit(it) }
+            }
+            Opcodes.SHOP_INVENTORY_CONTROL -> {
+                runCatching {
+                    WorldPacketDecoders.decodeShopInventoryControl(frame.payload, registry)
+                }.getOrNull()?.let { _events.tryEmit(it) }
+            }
             Opcodes.OP_STRUCTURED_SIDECAR,
             Opcodes.OP_PREDICTED_MOVE_RESULT,
             -> Unit
@@ -440,6 +447,30 @@ class OpenSroTransport(
                 }
                 Opcodes.CHAT_BROADCAST -> {
                     WorldPacketDecoders.decodeChatBroadcast(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.ITEM_USE_RESPONSE -> {
+                    WorldPacketDecoders.decodeItemUseResponse(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.ITEM_MOVE_RESPONSE -> {
+                    WorldPacketDecoders.decodeItemMoveResponse(frame.payload, registry).forEach { _events.tryEmit(it) }
+                }
+                Opcodes.DURABILITY_UPDATE -> {
+                    WorldPacketDecoders.decodeDurabilityUpdate(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.AMMO_UPDATE -> {
+                    WorldPacketDecoders.decodeAmmoUpdate(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.OBJECT_SELECT_RESULT -> {
+                    WorldPacketDecoders.decodeTargetSelectResult(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.SKILL_CAST_RESULT -> {
+                    WorldPacketDecoders.decodeSkillCastResult(frame.payload)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.COS_RECORD_CREATE -> {
+                    WorldPacketDecoders.decodeCosRecordCreate(frame.payload, registry)?.let { _events.tryEmit(it) }
+                }
+                Opcodes.STORAGE_LIST -> {
+                    WorldPacketDecoders.decodeStorageList(frame.payload, registry)?.let { _events.tryEmit(it) }
                 }
             }
         } catch (t: Throwable) {

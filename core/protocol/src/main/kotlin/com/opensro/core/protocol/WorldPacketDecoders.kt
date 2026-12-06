@@ -1,6 +1,11 @@
 package com.opensro.core.protocol
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 private const val DUNGEON_REGION_BIT = 0x8000
 private const val DYNAMIC_OBJECT_REF = 0xFFFFFFFFL.toInt()
@@ -105,9 +110,18 @@ object WorldPacketDecoders {
     ): DecodedInventoryItem? {
         if (row.body.isEmpty()) return null
         val bytes = ByteArray(row.body.size) { idx -> (row.body[idx] and 0xFF).toByte() }
-        val r = BinaryReader(bytes)
+        return decodeInventoryItemAt(bytes, 0, row.slot, registry).first
+    }
+
+    fun decodeInventoryItemAt(
+        bytes: ByteArray,
+        offset: Int,
+        slot: Int,
+        registry: WorldReferenceRegistry,
+    ): Pair<DecodedInventoryItem?, Int> {
+        val r = BinaryReader(bytes, offset)
         val refObjId = r.readU32().toInt()
-        if (refObjId == 0) return null
+        if (refObjId == 0) return null to r.offset
         val itemRef = registry.items[refObjId]
         val typeFlags = itemRef?.typeFlags ?: 0
         val name = itemRef?.name?.takeIf { it.isNotBlank() } ?: itemRef?.codename ?: "Item#$refObjId"
@@ -119,36 +133,68 @@ object WorldPacketDecoders {
         var summonState: Int? = null
         var summonName: String? = null
 
+        fun skipMagicOptions() {
+            val count = r.readU8().coerceAtMost(12)
+            repeat(count) { r.readU64() }
+        }
+
         val band = typeFlags and 0x60
         val group = typeFlags and 0x780
         val sub = typeFlags and 0xF800
 
-        if (band == 0x20) {
-            plus = r.readU8()
-            r.readU64() // variance
-            durability = r.readU32()
-        } else if (band == 0x60) {
-            if (group == 0x280) {
-                quantity = r.readU32().toInt()
-            } else {
-                quantity = r.readU16()
-                if (group != 0x400 && group == 0x580 && (sub == 0x800 || sub == 0x1000)) {
-                    plus = r.readU8()
+        when (band) {
+            0x20 -> {
+                plus = r.readU8()
+                r.readU64() // variance
+                durability = r.readU32()
+                skipMagicOptions()
+                if (itemRef?.rent == true) {
+                    r.readU64() // rent deadline ms
                 }
             }
-        } else if (band == 0x40) {
-            if (group == 0x180) {
-                quantity = r.readU32().toInt()
-            } else if (group == 0x80) {
-                val st = r.readU8()
-                summonState = st
-                if (st in 2..4 && r.remaining >= 4) {
-                    val summonedObjId = r.readU32().toInt()
-                    val petObj = registry.objects[summonedObjId]
-                    val petBand = (petObj?.tidWord ?: 0) ushr 11
-                    if ((petObj != null && (petBand == 3 || petBand == 4)) || sub == 0x800 || sub == 0x1000) {
-                        if (r.remaining >= 2) {
-                            summonName = runCatching { r.readUtf8String() }.getOrNull()
+            0x60 -> {
+                if (group == 0x280) {
+                    quantity = r.readU32().toInt()
+                } else {
+                    quantity = r.readU16()
+                    if (group == 0x400) {
+                        r.readUtf8String() // trade label
+                    } else {
+                        if (ItemTypeMasks.etcCarriesPlusByte(typeFlags)) {
+                            plus = r.readU8()
+                        }
+                        if ((group == 0x700 && sub == 0x1000) || ItemTypeMasks.isPetGearRef(refObjId)) {
+                            skipMagicOptions()
+                        }
+                    }
+                }
+            }
+            0x40 -> {
+                when (group) {
+                    0x100 -> r.readU32() // transformRefObjId
+                    0x180 -> quantity = r.readU32().toInt() // Magic Cube StoredItemCount
+                    0x80 -> {
+                        val st = r.readU8()
+                        summonState = st
+                        if (st in 2..4) {
+                            val summonedObjId = r.readU32().toInt()
+                            val petObj = registry.objects[summonedObjId]
+                            val petBand = (petObj?.tidWord ?: 0) ushr 11
+                            val isPickup = if (petObj != null) petBand == 4 else sub == 0x1000
+                            summonName = r.readUtf8String()
+                            if (isPickup) {
+                                r.readI32() // remainingSeconds
+                            }
+                            val rentalCount = r.readU8()
+                            repeat(rentalCount) {
+                                val kind = r.readU8()
+                                r.readU32() // rental id
+                                r.readI32() // seconds
+                                if (kind == 5) {
+                                    r.readU32() // tag
+                                    r.readU8() // flag
+                                }
+                            }
                         }
                     }
                 }
@@ -156,7 +202,7 @@ object WorldPacketDecoders {
         }
 
         return DecodedInventoryItem(
-            slot = row.slot,
+            slot = slot,
             refObjId = refObjId,
             typeFlags = typeFlags,
             name = name,
@@ -166,7 +212,205 @@ object WorldPacketDecoders {
             durability = durability,
             summonState = summonState,
             summonName = summonName,
+        ) to r.offset
+    }
+
+    fun decodeItemUseResponse(payload: ByteArray): ProtocolEvent.ItemUseAnswered? {
+        if (payload.isEmpty()) return null
+        if (payload[0].toInt() == 2) {
+            return ProtocolEvent.ItemUseAnswered(ok = false, slot = -1, remainingQuantity = 0, typeFlags = 0)
+        }
+        if (payload[0].toInt() != 1 || payload.size != 6) return null
+        val r = BinaryReader(payload, 1)
+        return ProtocolEvent.ItemUseAnswered(
+            ok = true,
+            slot = r.readU8(),
+            remainingQuantity = r.readU16(),
+            typeFlags = r.readU16(),
         )
+    }
+
+    fun decodeItemMoveResponse(payload: ByteArray, registry: WorldReferenceRegistry): List<ProtocolEvent> {
+        if (payload.size < 2 || payload[0].toInt() != 1) return emptyList()
+        val moveType = payload[1].toInt() and 0xFF
+        val events = mutableListOf<ProtocolEvent>()
+        val r = BinaryReader(payload, 2)
+        when (moveType) {
+            0 -> {
+                if (payload.size >= 7) {
+                    val src = r.readU8()
+                    val dst = r.readU8()
+                    val qty = r.readU16()
+                    events += ProtocolEvent.InventorySlotsMoved(src, dst, qty)
+                }
+            }
+            0x02 -> {
+                if (payload.size >= 4) {
+                    val bagSlot = r.readU8()
+                    val storageSlot = r.readU8()
+                    events += ProtocolEvent.StorageDeposited(bagSlot, storageSlot)
+                }
+            }
+            0x06, 0x1C -> {
+                val slot = r.readU8()
+                if (slot != 254 && r.remaining >= 4) {
+                    val (item, _) = decodeInventoryItemAt(payload, r.offset, slot, registry)
+                    events += ProtocolEvent.InventorySlotUpdated(slot, item)
+                }
+            }
+            0x09 -> {
+                if (payload.size == 10) {
+                    val slot = r.readU8()
+                    val qty = r.readU16()
+                    events += ProtocolEvent.InventoryItemSold(slot, qty)
+                }
+            }
+        }
+        return events
+    }
+
+    fun decodeDurabilityUpdate(payload: ByteArray): ProtocolEvent.DurabilityUpdated? {
+        if (payload.size != 5) return null
+        val r = BinaryReader(payload)
+        return ProtocolEvent.DurabilityUpdated(slot = r.readU8(), durability = r.readI32())
+    }
+
+    fun decodeAmmoUpdate(payload: ByteArray): ProtocolEvent.AmmoUpdated? {
+        if (payload.size != 2) return null
+        return ProtocolEvent.AmmoUpdated(quantity = BinaryReader(payload).readU16())
+    }
+
+    fun decodeTargetSelectResult(payload: ByteArray): ProtocolEvent.TargetSelected? {
+        if (payload.size < 5) return null
+        if (payload[0].toInt() != 1) {
+            return ProtocolEvent.TargetSelected(ok = false, gid = 0L, hp = null)
+        }
+        val r = BinaryReader(payload, 1)
+        val gid = r.readU32()
+        val hp = if (payload.size == 14 && r.readU8() == 1) r.readU32() else null
+        return ProtocolEvent.TargetSelected(ok = true, gid = gid, hp = hp)
+    }
+
+    fun decodeSkillCastResult(payload: ByteArray): ProtocolEvent.SkillCastAnswered? {
+        if (payload.isEmpty()) return null
+        if (payload[0].toInt() != 1) {
+            return ProtocolEvent.SkillCastAnswered(ok = false, skillId = null, casterGid = null, targetGid = null)
+        }
+        if (payload.size < 11) {
+            return ProtocolEvent.SkillCastAnswered(ok = true, skillId = null, casterGid = null, targetGid = null)
+        }
+        val r = BinaryReader(payload, 3)
+        val casterGid = r.readU32()
+        val skillId = r.readU32().toInt()
+        val targetGid = if (r.remaining >= 4) r.readU32() else null
+        return ProtocolEvent.SkillCastAnswered(ok = true, skillId = skillId, casterGid = casterGid, targetGid = targetGid)
+    }
+
+    fun decodeCosRecordCreate(
+        payload: ByteArray,
+        registry: WorldReferenceRegistry,
+    ): ProtocolEvent.CosRecordCreated? {
+        if (payload.size < 16) return null
+        val r = BinaryReader(payload)
+        val gid = r.readU32()
+        val refObjId = r.readU32().toInt()
+        val obj = registry.objects[refObjId] ?: return null
+        val band = (obj.tidWord ushr 11) and 31
+        val hp = r.readU32()
+        val mp = r.readU32()
+        var satiety = 0
+        var name = obj.name ?: "Pet"
+        if (band == 3) {
+            r.readU32(); r.readU32() // exp low/high
+            r.readU8() // level
+            satiety = r.readU16()
+        }
+        if (band == 3 || band == 4) {
+            r.readU32() // commandMode
+            name = r.readUtf8String().ifBlank { name }
+        }
+        val status = r.readU8()
+        if (status != 0) {
+            val count = r.readU8()
+            repeat(count) {
+                r.readU8() // slot
+                val (_, nextOffset) = decodeInventoryItemAt(payload, r.offset, 0, registry)
+                val skipCount = nextOffset - r.offset
+                if (skipCount > 0) r.skip(skipCount)
+            }
+        }
+        val dead = if (band != 1 && band != 5 && band != 6 && r.remaining >= 4) {
+            r.readU32() != 0L
+        } else {
+            false
+        }
+        val inventorySlot = if ((band == 3 || band == 4) && r.remaining >= 1) r.readU8() else null
+        return ProtocolEvent.CosRecordCreated(
+            gid = gid,
+            refObjId = refObjId,
+            band = band,
+            name = name,
+            hp = hp,
+            mp = mp,
+            satiety = satiety,
+            dead = dead,
+            inventorySlot = inventorySlot,
+        )
+    }
+
+    fun decodeStorageList(
+        payload: ByteArray,
+        registry: WorldReferenceRegistry,
+    ): ProtocolEvent.StorageLoaded? {
+        if (payload.size < 2) return null
+        val r = BinaryReader(payload)
+        val capacity = r.readU8()
+        val count = r.readU8()
+        val occupied = HashSet<Int>(count)
+        repeat(count) {
+            if (r.remaining < 5) return@repeat
+            val slot = r.readU8()
+            occupied += slot
+            val (_, nextOffset) = decodeInventoryItemAt(payload, r.offset, slot, registry)
+            val advance = nextOffset - r.offset
+            if (advance > 0) r.skip(advance)
+        }
+        return ProtocolEvent.StorageLoaded(capacity = capacity, occupiedSlots = occupied)
+    }
+
+    fun decodeShopCatalogControl(payload: ByteArray): ProtocolEvent.ShopCatalogLoaded? {
+        val obj = json.parseToJsonElement(String(payload, Charsets.UTF_8)).jsonObject
+        val npc = obj["npc"]?.jsonPrimitive?.longOrNull ?: return null
+        val name = obj["name"]?.jsonPrimitive?.content ?: "NPC"
+        val rawOffers = obj["offers"]?.jsonArray ?: return ProtocolEvent.ShopCatalogLoaded(npc, name, emptyList())
+        val offers = rawOffers.mapNotNull { el ->
+            val o = el.jsonObject
+            val tab = o["tab"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val slot = o["slot"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val refObjId = o["refObjId"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val offerName = o["name"]?.jsonPrimitive?.content ?: "Item#$refObjId"
+            val price = o["price"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+            val maxStack = o["maxStack"]?.jsonPrimitive?.intOrNull ?: 1
+            DecodedShopOffer(tab = tab, slot = slot, refObjId = refObjId, name = offerName, price = price, maxStack = maxStack)
+        }
+        return ProtocolEvent.ShopCatalogLoaded(npcGid = npc, npcName = name, offers = offers)
+    }
+
+    fun decodeShopInventoryControl(
+        payload: ByteArray,
+        registry: WorldReferenceRegistry,
+    ): ProtocolEvent.ShopItemsDelivered? {
+        val obj = json.parseToJsonElement(String(payload, Charsets.UTF_8)).jsonObject
+        val itemsEl = obj["items"]?.jsonArray ?: return null
+        val parsed = itemsEl.mapNotNull { el ->
+            val row = el.jsonObject
+            val slot = row["slot"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val refObjId = row["refObjId"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val bodyArr = row["body"]?.jsonArray ?: return@mapNotNull null
+            val bodyInts = bodyArr.mapNotNull { it.jsonPrimitive.intOrNull }
+            decodeInventoryItemRow(BootstrapItemRowDto(slot, refObjId, bodyInts), registry)
+        }
+        return ProtocolEvent.ShopItemsDelivered(parsed)
     }
 
     fun decodeLocalLatch(payload: ByteArray): Pair<Long, Long> {

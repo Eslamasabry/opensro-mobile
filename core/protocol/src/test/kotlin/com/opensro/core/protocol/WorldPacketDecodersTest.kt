@@ -172,4 +172,57 @@ class WorldPacketDecodersTest {
         assertEquals("Basic Attack", registry.skills[10]?.name)
         assertEquals("Delta Skill", registry.skills[20]?.name)
     }
+
+    @Test
+    fun `inventory use select storage and shop catalog decoders parse cleanly`() {
+        val useOk = BinaryWriter().apply {
+            writeU8(1)
+            writeU8(14) // bag slot 14
+            writeU16(49) // remaining
+            writeU16(ItemTypeMasks.HP_POTION)
+        }.toByteArray()
+        val useAns = WorldPacketDecoders.decodeItemUseResponse(useOk)
+        assertNotNull(useAns)
+        assertTrue(useAns.ok)
+        assertEquals(14, useAns.slot)
+        assertEquals(49, useAns.remainingQuantity)
+
+        val selectOk = BinaryWriter().apply {
+            writeU8(1)
+            writeU32(2001L)
+            writeU8(1)
+            writeU32(850L)
+            writeU32(0L)
+        }.toByteArray()
+        val sel = WorldPacketDecoders.decodeTargetSelectResult(selectOk)
+        assertNotNull(sel)
+        assertTrue(sel.ok)
+        assertEquals(2001L, sel.gid)
+        assertEquals(850L, sel.hp)
+
+        val registry = WorldReferenceRegistry()
+        registry.installFrom(
+            refObjs = emptyList(),
+            refItems = listOf(RefItemDto(refObjId = 500, typeFlags = ItemTypeMasks.ELIXIR, name = "Elixir")),
+            refSkills = emptyList(),
+        )
+        val storagePayload = BinaryWriter().apply {
+            writeU8(150) // capacity
+            writeU8(1) // 1 occupied slot
+            writeU8(0) // slot 0
+            writeU32(500L) // elixir refObjId
+            writeU16(3) // quantity
+        }.toByteArray()
+        val storage = WorldPacketDecoders.decodeStorageList(storagePayload, registry)
+        assertNotNull(storage)
+        assertEquals(150, storage.capacity)
+        assertEquals(setOf(0), storage.occupiedSlots)
+
+        val shopJson = """{"version":1,"npc":3001,"name":"Potion Merchant","offers":[{"tab":0,"slot":1,"refObjId":100,"name":"HP Recovery Potion","price":"50","maxStack":50}]}"""
+        val shop = WorldPacketDecoders.decodeShopCatalogControl(shopJson.toByteArray())
+        assertNotNull(shop)
+        assertEquals(3001L, shop.npcGid)
+        assertEquals(1, shop.offers.size)
+        assertEquals("HP Recovery Potion", shop.offers[0].name)
+    }
 }

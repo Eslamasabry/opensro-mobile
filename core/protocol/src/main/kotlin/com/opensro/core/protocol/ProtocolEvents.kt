@@ -45,6 +45,15 @@ data class DecodedEntity(
     val movingDestination: WorldPoint? = null,
 )
 
+data class DecodedShopOffer(
+    val tab: Int,
+    val slot: Int,
+    val refObjId: Int,
+    val name: String,
+    val price: Long,
+    val maxStack: Int,
+)
+
 data class DecodedMovement(
     val gid: Long,
     val kind: String, // "destination", "direction", "keep"
@@ -119,7 +128,29 @@ sealed class ProtocolEvent {
     ) : ProtocolEvent()
     data class LevelUp(val gid: Long) : ProtocolEvent()
     data class ChatReceived(val channel: Int, val sender: String, val senderGid: Long?, val text: String) : ProtocolEvent()
-    data class CosRecordCreated(val gid: Long, val refObjId: Int, val name: String) : ProtocolEvent()
+    data class ItemUseAnswered(val ok: Boolean, val slot: Int, val remainingQuantity: Int, val typeFlags: Int) : ProtocolEvent()
+    data class InventorySlotUpdated(val slot: Int, val item: DecodedInventoryItem?) : ProtocolEvent()
+    data class InventoryItemSold(val bagSlot: Int, val quantity: Int) : ProtocolEvent()
+    data class InventorySlotsMoved(val srcSlot: Int, val dstSlot: Int, val quantity: Int) : ProtocolEvent()
+    data class StorageDeposited(val bagSlot: Int, val storageSlot: Int) : ProtocolEvent()
+    data class DurabilityUpdated(val slot: Int, val durability: Int) : ProtocolEvent()
+    data class AmmoUpdated(val quantity: Int) : ProtocolEvent()
+    data class TargetSelected(val ok: Boolean, val gid: Long, val hp: Long? = null) : ProtocolEvent()
+    data class SkillCastAnswered(val ok: Boolean, val skillId: Int?, val casterGid: Long?, val targetGid: Long?) : ProtocolEvent()
+    data class CosRecordCreated(
+        val gid: Long,
+        val refObjId: Int,
+        val band: Int,
+        val name: String,
+        val hp: Long,
+        val mp: Long,
+        val satiety: Int,
+        val dead: Boolean,
+        val inventorySlot: Int?,
+    ) : ProtocolEvent()
+    data class ShopCatalogLoaded(val npcGid: Long, val npcName: String, val offers: List<DecodedShopOffer>) : ProtocolEvent()
+    data class ShopItemsDelivered(val items: List<DecodedInventoryItem>) : ProtocolEvent()
+    data class StorageLoaded(val capacity: Int, val occupiedSlots: Set<Int>) : ProtocolEvent()
     data class PingMeasured(val rttMs: Long) : ProtocolEvent()
     data class FrameObserved(val opcode: Int, val byteSize: Int, val streamPosition: Long) : ProtocolEvent()
     data class Warning(val message: String) : ProtocolEvent()
