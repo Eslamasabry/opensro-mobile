@@ -80,4 +80,39 @@ class NavModuleTest {
         assertTrue(matches.all { it.nearestTownKey == "CH" })
         assertTrue(WorldCoordinateMath.toMeters(WorldCoordinateMath.planarDistance(jangan, WorldPoint(matches[0].spot.regionId, matches[0].spot.x, matches[0].spot.y, matches[0].spot.z))) > 10.0)
     }
+
+    @Test
+    fun `travel planner plans multi-hop gate route from Jangan to Hotan spot and local nav01 walk`() {
+        val navIndex = resolveAssetFile("worlddata/nav_index.json").readText()
+        val towns = resolveAssetFile("worlddata/towns.json").readText()
+        val travel = resolveAssetFile("worlddata/travel.json").readText()
+        val spots = resolveAssetFile("worlddata/spots.json").readText()
+
+        val catalog = WorldDataCatalog(navIndex, towns, travel, spots)
+        val navRepo = NavRepository(
+            catalog = catalog,
+            loader = NavBytesLoader { fileName ->
+                runCatching { resolveAssetFile("worlddata/nav/$fileName").readBytes() }.getOrNull()
+            },
+        )
+        val planner = TravelPlanner(catalog, navRepo)
+
+        val jangan = WorldPoint(regionId = 25000, x = 969f, y = 0f, z = 1369f)
+        val hotanSpot = catalog.findSpots(targetLevel = 46, townKey = "KT", limit = 1).first().spot
+        val hotanDest = WorldPoint(hotanSpot.regionId, hotanSpot.x, hotanSpot.y, hotanSpot.z)
+
+        val crossRegionPlan = planner.planRoute(jangan, hotanDest, availableGold = 100_000L)
+        val gates = crossRegionPlan.steps.filterIsInstance<TravelStep.UseGate>()
+        assertTrue(gates.size >= 2, "Expected at least 2 portal hops (Jangan -> Donwhang -> Hotan), got ${gates.size}")
+        assertTrue(crossRegionPlan.steps.last() is TravelStep.WalkWaypoints)
+
+        // Local nav01 walk check
+        val nav01 = navRepo.getGraph(catalog.navAreas.first { it.name == "nav01" })
+        assertNotNull(nav01)
+        val p1 = NavAStar.nodeToPoint(nav01, 0)
+        val p2 = NavAStar.nodeToPoint(nav01, nav01.neighbours[nav01.offsets[0]])
+        val localWalk = planner.buildWalkStep(p1, p2, "Local step")
+        assertNotNull(localWalk)
+        assertTrue(localWalk.waypoints.isNotEmpty())
+    }
 }
