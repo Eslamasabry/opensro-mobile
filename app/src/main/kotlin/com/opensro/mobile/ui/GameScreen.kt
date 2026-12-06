@@ -66,7 +66,6 @@ fun GameScreen(
     onControllerChanged: (GameWebViewActions?) -> Unit,
 ) {
     val settings = model.settings
-    val telemetry = GameSession.telemetry
     val haptics = rememberHaptics()
 
     var hasLoadedOnce by remember { mutableStateOf(false) }
@@ -103,7 +102,8 @@ fun GameScreen(
         if (model.controller == null) return@LaunchedEffect
         while (true) {
             model.pollTelemetry()
-            delay(if (model.panelOpen) 1_500 else 3_000)
+            // Every sample runs JS on the game's main thread: keep it light unless the stats are on screen.
+            delay(if (model.panelOpen && model.panelPage == PanelPage.BOT) 2_000 else 5_000)
         }
     }
 
@@ -246,9 +246,8 @@ fun GameScreen(
                 )
             }
 
-            if (chromeVisible && !model.panelOpen && settings.showStatusPill && telemetry?.running == true) {
-                StatusPill(
-                    t = telemetry,
+            if (chromeVisible && !model.panelOpen && settings.showStatusPill) {
+                LiveStatusPill(
                     onClick = {
                         model.panelPage = PanelPage.BOT
                         model.panelOpen = true
@@ -264,7 +263,7 @@ fun GameScreen(
                 val maxY = constraints.maxHeight.toFloat()
                 val y = if (gripOffsetY.isNaN()) maxY * 0.30f else gripOffsetY
                 EdgeGrip(
-                    running = settings.botScriptMode == BotScriptMode.NIX && telemetry?.running == true,
+                    running = { settings.botScriptMode == BotScriptMode.NIX && GameSession.telemetry?.running == true },
                     onOpen = { model.panelOpen = true },
                     onMove = { dy -> gripOffsetY = (y + dy).coerceIn(0f, maxY - 200f) },
                     modifier = Modifier
@@ -340,4 +339,11 @@ fun GameScreen(
             )
         }
     }
+}
+
+/** Reads live telemetry in its own scope so stat updates don't recompose the whole game screen. */
+@Composable
+private fun LiveStatusPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val t = GameSession.telemetry
+    if (t?.running == true) StatusPill(t = t, onClick = onClick, modifier = modifier)
 }

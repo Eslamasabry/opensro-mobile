@@ -292,7 +292,8 @@ fun PlatformGameWebView(
                 setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !keepAliveInBackground)
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setBackgroundColor(Color.parseColor("#0B1118"))
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                // No LAYER_TYPE_HARDWARE: on a WebView it renders every frame into an extra
+                // offscreen texture, which roughly doubles GPU work for a full-screen 3D game.
                 isFocusable = true
                 isFocusableInTouchMode = true
                 isHorizontalScrollBarEnabled = false
@@ -435,8 +436,11 @@ fun PlatformGameWebView(
             }
         },
         update = { webView ->
-            webView.keepAliveInBackground = keepAliveInBackground
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !keepAliveInBackground)
+            // Runs on every recomposition of the caller: only touch the WebView when something changed.
+            if (webView.keepAliveInBackground != keepAliveInBackground) {
+                webView.keepAliveInBackground = keepAliveInBackground
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !keepAliveInBackground)
+            }
         },
         onRelease = { webView ->
             (webView.tag as? AndroidGameWebViewActions)?.markDestroyed()

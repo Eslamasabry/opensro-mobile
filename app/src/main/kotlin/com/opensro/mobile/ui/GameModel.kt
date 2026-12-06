@@ -196,6 +196,16 @@ class GameModel(
     }
 
     /** User-initiated: stops the automatic hide for this page. */
+    /** Puts the combat weapon/shield back after an interrupted buff swap (NIX explains via toast if it can't). */
+    fun restoreCombatGear() {
+        controller?.evaluateJs(BotCommands.RESTORE_GEAR) { pollTelemetry() }
+    }
+
+    /** Accepts what is worn now as the combat gear. */
+    fun acceptCurrentGear() {
+        controller?.evaluateJs(BotCommands.ACCEPT_GEAR) { pollTelemetry() }
+    }
+
     fun setNixWindow(visible: Boolean) {
         windowPolicyTicks = WINDOW_POLICY_TICKS
         applyNixWindow(visible)
@@ -228,7 +238,8 @@ class GameModel(
     private var farmPending by mutableIntStateOf(0)
     val farmRefreshing: Boolean get() = farmPending > 0
 
-    fun refreshFarm() {
+    /** [includeSpots]: the spot search is comparatively heavy for NIX, so it only runs on demand. */
+    fun refreshFarm(includeSpots: Boolean = true) {
         val c = controller ?: return
         farmPending += 2
         c.evaluateJs(GoldFarmBridge.statusJs()) { raw ->
@@ -237,8 +248,10 @@ class GameModel(
             if (!farmLevelInitialized && parsed != null && parsed.level > 0) {
                 farmLevelInitialized = true
                 farmTargetLevel = (parsed.level - 15).coerceIn(1, 88)
+                refreshSpots()
+            } else if (includeSpots) {
+                refreshSpots()
             }
-            refreshSpots()
             farmPending = (farmPending - 1).coerceAtLeast(0)
         }
         c.evaluateJs(GoldFarmBridge.nearbyMobsJs()) { raw ->
@@ -266,7 +279,7 @@ class GameModel(
     private fun farmAction(js: String) {
         controller?.evaluateJs(js) { raw ->
             farmFeedback = GoldFarmBridge.parseActionFeedback(raw)
-            refreshFarm()
+            refreshFarm(includeSpots = false)
             pollTelemetry()
         }
     }
@@ -274,7 +287,7 @@ class GameModel(
     private fun farmFilterAction(js: String) {
         controller?.evaluateJs(js) { raw ->
             GoldFarmBridge.parseStatus(raw)?.let { farmStatus = it }
-            refreshFarm()
+            refreshFarm(includeSpots = false)
         }
     }
 

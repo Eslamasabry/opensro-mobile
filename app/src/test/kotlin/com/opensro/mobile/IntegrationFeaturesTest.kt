@@ -41,6 +41,7 @@ class IntegrationFeaturesTest {
         assertTrue(source.contains("mobile: { toggle:"), "fork must expose the mobile API")
         assertTrue(source.contains("lastToast: () => UI.lastToast"), "fork must expose NIX toasts to the app")
         assertTrue(source.contains("this.lastToast = { seq:"), "UI.toast must record the last toast")
+        assertTrue(source.contains("restoreGear: () =>") && source.contains("acceptGear: () =>"), "fork must expose gear review actions")
     }
 
     @Test
@@ -58,7 +59,7 @@ class IntegrationFeaturesTest {
             ),
         ).toString()
         val raw = JSONObject.quote(inner) // evaluateJavascript wraps the returned string in JSON
-        val t = assertNotNull(BotTelemetry.parse(raw, nowMs = 1))
+        val t = assertNotNull(BotTelemetry.parse(raw))
         assertTrue(t.botLoaded && t.inWorld && t.running)
         assertEquals("Nix", t.charName)
         assertEquals(54, t.level)
@@ -76,7 +77,11 @@ class IntegrationFeaturesTest {
         assertEquals(3, t.toastSeq)
         assertEquals("warn", t.toastLevel)
         assertTrue(t.toastMessage.contains("hunting spot"))
+        val gear = assertNotNull(BotTelemetry.parse(JSONObject.quote("""{"loaded":true,"status":{},"session":{},"gearReview":true,"gearMessage":"Manual equipment move interrupted buff swaps. Check gear or use Restore combat gear."}""")))
+        assertTrue(gear.gearReview)
+        assertTrue(gear.gearMessage.startsWith("Manual equipment move"))
         val none = assertNotNull(BotTelemetry.parse(JSONObject.quote("""{"loaded":true,"status":{},"session":{},"toast":null}""")))
+        assertFalse(none.gearReview)
         assertEquals(0, none.toastSeq)
         assertEquals("", none.toastMessage)
     }

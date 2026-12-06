@@ -99,7 +99,7 @@ class RealGameActivity : ComponentActivity() {
             settingsStore = AndroidSettingsStore(applicationContext),
             onApplyWindowSettings = { applyWindowSettings(it) },
         )
-        applyWindowSettings(model.settings)
+        applyWindowSettings(model.settings, force = true)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -141,7 +141,9 @@ class RealGameActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyWindowSettings(model.settings)
+        // Once per return to the app (e.g. after "Quit" in the notification), not per settings change.
+        if (model.settings.keepAliveInBackground) KeepAliveService.start(this)
+        applySystemBars(model.settings)
     }
 
     override fun onPause() {
@@ -158,7 +160,8 @@ class RealGameActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && model.settings.immersiveMode) applyWindowSettings(model.settings)
+        // Only re-hide the bars (popups/keyboard can bring them back); nothing heavier.
+        if (hasFocus && model.settings.immersiveMode) applySystemBars(model.settings)
     }
 
     // ---------------------------------------------------------------- PiP
@@ -230,21 +233,45 @@ class RealGameActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- Window
 
-    private fun applyWindowSettings(settings: AppSettings) {
-        if (settings.keepAliveInBackground) KeepAliveService.start(this) else KeepAliveService.stop(this)
+    private var appliedSettings: AppSettings? = null
 
-        val orientation = when (settings.orientationMode) {
-            OrientationMode.LANDSCAPE_LOCK -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    /**
+     * Applies only what changed: settings updates arrive on every slider movement, and
+     * restarting the foreground service or resetting window flags each time causes jank.
+     */
+    private fun applyWindowSettings(settings: AppSettings, force: Boolean = false) {
+        val prev = appliedSettings.takeUnless { force }
+        appliedSettings = settings
+
+        if (prev == null || prev.keepAliveInBackground != settings.keepAliveInBackground) {
+            if (settings.keepAliveInBackground) KeepAliveService.start(this) else KeepAliveService.stop(this)
         }
-        if (requestedOrientation != orientation) requestedOrientation = orientation
 
-        if (settings.keepScreenOn) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (prev == null || prev.orientationMode != settings.orientationMode) {
+            val orientation = when (settings.orientationMode) {
+                OrientationMode.LANDSCAPE_LOCK -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            if (requestedOrientation != orientation) requestedOrientation = orientation
         }
 
+        if (prev == null || prev.keepScreenOn != settings.keepScreenOn) {
+            if (settings.keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
+        if (prev == null || prev.immersiveMode != settings.immersiveMode) applySystemBars(settings)
+
+        if (prev == null || prev.pictureInPicture != settings.pictureInPicture) {
+            lastPipEligible = null
+            updatePipParams()
+        }
+    }
+
+    private fun applySystemBars(settings: AppSettings) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && settings.immersiveMode) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -255,14 +282,11 @@ class RealGameActivity : ComponentActivity() {
                 window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutout }
             }
         }
-
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (settings.immersiveMode) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
-        lastPipEligible = null
-        updatePipParams()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

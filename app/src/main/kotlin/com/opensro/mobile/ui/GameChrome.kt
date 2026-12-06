@@ -45,7 +45,7 @@ import com.opensro.mobile.session.BotTelemetry
  */
 @Composable
 fun EdgeGrip(
-    running: Boolean,
+    running: () -> Boolean,
     onOpen: () -> Unit,
     onMove: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -89,7 +89,7 @@ fun EdgeGrip(
                 .height(52.dp)
                 .clip(CircleShape)
                 .background(
-                    if (running) SroColors.Success.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.38f),
+                    if (running()) SroColors.Success.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.38f),
                 ),
         )
     }

@@ -32,6 +32,7 @@ object GameSession {
 
     fun publish(value: BotTelemetry?) {
         runOnMain {
+            if (value == telemetry) return@runOnMain // unchanged sample: no recomposition, no listeners
             telemetry = value
             listeners.forEach { it(value) }
         }

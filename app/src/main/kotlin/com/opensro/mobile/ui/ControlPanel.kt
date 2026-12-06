@@ -226,6 +226,8 @@ private fun BotPage(model: GameModel, host: PanelHost) {
         Meter("MP", if (t.mpPct >= 0) t.mpPct / 100f else -1f, SroColors.Mp, Modifier.fillMaxWidth())
     }
 
+    if (t.gearReview) GearReviewCard(t.gearMessage, model)
+
     // Primary actions
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
@@ -290,6 +292,33 @@ private fun BotPage(model: GameModel, host: PanelHost) {
     BotProfileGroup(host)
 }
 
+/** NIX won't hunt until gear is reviewed after a manual weapon/shield move interrupted a buff swap. */
+@Composable
+private fun GearReviewCard(message: String, model: GameModel) {
+    val haptics = rememberHaptics()
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = SroColors.GoldPrimary.copy(alpha = 0.12f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Check your weapon first", style = MaterialTheme.typography.titleMedium, color = SroColors.GoldPrimary)
+            Text(
+                message.ifBlank { "A buff weapon swap was interrupted. NIX won't hunt until your combat gear is confirmed." },
+                style = MaterialTheme.typography.bodyMedium,
+                color = SroColors.TextPrimary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { haptics.confirm(); model.restoreCombatGear() },
+                    colors = ButtonDefaults.buttonColors(containerColor = SroColors.GoldPrimary, contentColor = Color(0xFF1B1405)),
+                ) { Text("Restore combat gear") }
+                FilledTonalButton(onClick = { haptics.tap(); model.acceptCurrentGear() }) { Text("Use current gear") }
+            }
+        }
+    }
+}
+
 @Composable
 private fun BotProfileGroup(host: PanelHost) {
     SettingsGroup("NIX profile") {
@@ -304,9 +333,10 @@ private fun BotProfileGroup(host: PanelHost) {
 @Composable
 private fun FarmPage(model: GameModel) {
     LaunchedEffect(Unit) {
+        model.refreshFarm(includeSpots = true)
         while (true) {
-            model.refreshFarm()
-            delay(4_000)
+            delay(6_000)
+            model.refreshFarm(includeSpots = false)
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {

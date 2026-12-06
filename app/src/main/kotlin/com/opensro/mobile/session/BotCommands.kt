@@ -13,6 +13,9 @@ object BotCommands {
     val TOGGLE: String = call("return JSON.stringify({ok:true,running:!!L.mobile.toggle()});")
     val STOP: String = call("L.mobile.stop();return JSON.stringify({ok:true,running:false});")
 
+    val RESTORE_GEAR: String = call("return JSON.stringify({ok:true,started:!!L.mobile.restoreGear()});")
+    val ACCEPT_GEAR: String = call("return JSON.stringify({ok:!!L.mobile.acceptGear()});")
+
     fun setWindow(visible: Boolean): String =
         call("return JSON.stringify({ok:true,visible:!!L.mobile.setWindow($visible)});")
 

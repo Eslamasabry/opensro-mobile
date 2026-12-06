@@ -32,7 +32,9 @@ data class BotTelemetry(
     val toastSeq: Int = 0,
     val toastMessage: String = "",
     val toastLevel: String = "",
-    val capturedAtMs: Long = System.currentTimeMillis(),
+    /** NIX blocks hunting until the player restores or accepts gear after an interrupted buff swap. */
+    val gearReview: Boolean = false,
+    val gearMessage: String = "",
 ) {
     val isDead: Boolean get() = stateText.equals("Dead", ignoreCase = true)
 
@@ -53,19 +55,20 @@ var ss=(L.stats&&L.stats.session)||{};
 var me=null;try{me=(L.world&&L.world.inWorld&&L.world.inWorld()&&L.world.me)?L.world.me():null;}catch(e){}
 var run=!!s.running;try{if(L.mobile)run=!!L.mobile.running();}catch(e){}
 var toast=null;try{toast=(L.mobile&&L.mobile.lastToast)?L.mobile.lastToast():null;}catch(e){}
+var gear=false,gearMsg='';try{if(L.mobile&&L.mobile.gearReview){gear=!!L.mobile.gearReview();gearMsg=gear?String(L.mobile.gearMessage()):'';}}catch(e){}
 return JSON.stringify({loaded:true,version:String(L.version||''),status:s,
 session:{ms:Number(ss.ms||0),xp:String(ss.xp||0),gold:String(ss.gold||0),kills:Number(ss.kills||0),deaths:Number(ss.deaths||0),items:Number(ss.items||0),sox:Number(ss.sox||0)},
-hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mpPct):-1,running:run,toast:toast});
+hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mpPct):-1,running:run,toast:toast,gearReview:gear,gearMessage:gearMsg});
 }catch(e){return JSON.stringify({loaded:false,error:String(e)});}})()"""
 
         /**
          * Parses the value handed back by `WebView.evaluateJavascript`, which is the
          * JSON encoding of the string our probe returned (i.e. doubly encoded).
          */
-        fun parse(raw: String?, nowMs: Long = System.currentTimeMillis()): BotTelemetry? {
+        fun parse(raw: String?): BotTelemetry? {
             val json = unwrap(raw) ?: return null
             val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
-            if (!root.optBoolean("loaded", false)) return BotTelemetry(capturedAtMs = nowMs)
+            if (!root.optBoolean("loaded", false)) return BotTelemetry()
             val status = root.optJSONObject("status") ?: JSONObject()
             val session = root.optJSONObject("session") ?: JSONObject()
             val toast = root.optJSONObject("toast")
@@ -95,7 +98,8 @@ hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mp
                 toastSeq = toast?.optInt("seq", 0) ?: 0,
                 toastMessage = toast?.optString("message").orEmpty(),
                 toastLevel = toast?.optString("level").orEmpty(),
-                capturedAtMs = nowMs,
+                gearReview = root.optBoolean("gearReview", false),
+                gearMessage = root.optString("gearMessage"),
             )
         }
 
