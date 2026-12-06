@@ -14,6 +14,7 @@ PROTECTED=(
   lean-boot.js              # skip Updates.start() in app; expose SROLean.goldFarm
   core-hunt.js              # refuse to start hunt in town without a spot
   lean-ui.js                # UI.toast records UI.lastToast for the app
+  lean-controller.js        # Start during gear review restores gear, then starts
   build-lean.py             # includes lean-goldfarm.js in the bundle
   MOBILE_FORK.md UPSTREAM_REV
 )

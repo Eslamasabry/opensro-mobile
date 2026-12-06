@@ -11852,7 +11852,18 @@ const Search = {
 const startHunting = Hunt.start;
 Hunt.start = function (...args) {
   // A swap cut short by death or a world change restores itself during hunting; only a review the player must do blocks the start.
-  if (BuffGear.run && !BuffGear.run.auto || BuffGear.recovery && !BuffGear.autoRestore) return UI.toast('Restore or review combat gear before hunting.', 'warn');
+  if (BuffGear.run && !BuffGear.run.auto || BuffGear.recovery && !BuffGear.autoRestore) {
+    // Mobile fork: pressing Start means "hunt with my combat gear", so restore it and start once it is back on
+    // (Controller.tick picks the start up) instead of refusing until the player finds the button.
+    if (BuffGear.recovery && !BuffGear.run) {
+      BuffGear.restore();
+      if (BuffGear.run) {
+        BuffGear.startAfterRestore = true;
+        return UI.toast('Restoring combat gear; hunting starts when it is back on.', 'info');
+      }
+    }
+    return UI.toast('Restore or review combat gear before hunting.', 'warn');
+  }
   if (Alchemy.active()) return UI.toast('Stop alchemy and wait for its result before hunting.', 'warn');
   if (Trade.run) return UI.toast('Stop auto trade before hunting.', 'warn');
   if (Stall.run) return UI.toast('Stop the stall session before hunting.', 'warn');
@@ -12130,6 +12141,14 @@ const Controller = {
       Restock.sample();
       Alchemy.tick();
       BuffGear.resume();
+      // Mobile fork: a Start that waited for combat gear to be restored (see Hunt.start above).
+      if (BuffGear.startAfterRestore && !BuffGear.run) {
+        BuffGear.startAfterRestore = false;
+        if (!BuffGear.recovery && World.inWorld() && !World.isDead() && !Hunt.running) {
+          Hunt.start();
+          if (Hunt.running) RunIntent.set(true);
+        }
+      }
       // Party automation runs in every state, dead or busy included: the game refuses an application to your party
       // that is not answered within 10 seconds.
       this.guard('Party', () => Party.tick());
@@ -23400,6 +23419,7 @@ function toggleBot() {
 }
 
 function userStop() {
+  BuffGear.startAfterRestore = false; // mobile fork: cancel a Start waiting for gear restore
   RunIntent.set(false);
   AutoStart.cancel('Auto-start cancelled.');
   stopAll();

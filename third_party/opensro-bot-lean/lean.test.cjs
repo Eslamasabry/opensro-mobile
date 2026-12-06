@@ -9282,7 +9282,26 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.BuffGear.recovery, null, 'the combat gear is back');
   f.Hunt.running = false; f.BuffGear.run = null; f.BuffGear.recovery = f.BuffGear.setup(); f.BuffGear.autoRestore = false;
   f.Hunt.start();
-  assert.equal(f.Hunt.running, false, 'a gear review the player must do still blocks hunting');
+  // Mobile fork: Start during a gear review restores the combat gear first, then hunting starts by itself.
+  assert.equal(f.Hunt.running, false, 'hunting waits for the combat gear');
+  assert.ok(f.notices.some(n => /Restoring combat gear; hunting starts/.test(n)));
+  assert.ok(f.BuffGear.run?.restoring && f.BuffGear.startAfterRestore, 'the restore runs with a start pending');
+  f.Hunt.start();
+  assert.equal(f.Hunt.running, false, 'a second Start while restoring does not start early');
+  f.drive();
+  assert.equal(f.BuffGear.recovery, null, 'the combat gear is back');
+  f.Controller.tick();
+  assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
+  assert.equal(f.BuffGear.startAfterRestore, false);
+});
+test('mobile fork: a gear review that cannot restore yet still refuses Start and says why', () => {
+  const f = buffGearFixture();
+  f.Hunt.running = false; f.BuffGear.run = null; f.BuffGear.recovery = f.BuffGear.setup(); f.BuffGear.autoRestore = false;
+  f.World.gp.storage = { open: true };
+  f.Hunt.start();
+  assert.equal(f.Hunt.running, false);
+  assert.ok(!f.BuffGear.startAfterRestore, 'no start is left pending');
+  assert.ok(f.notices.some(n => /Close the open trade, stall or shop/.test(n)), 'the reason is given');
   assert.ok(f.notices.some(n => /Restore or review combat gear/.test(n)));
 });
 test('the pet status notes have a fixed height and are never hidden, so the panel below does not shift', () => {

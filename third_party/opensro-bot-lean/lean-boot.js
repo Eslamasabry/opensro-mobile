@@ -10,6 +10,7 @@ function toggleBot() {
 }
 
 function userStop() {
+  BuffGear.startAfterRestore = false; // mobile fork: cancel a Start waiting for gear restore
   RunIntent.set(false);
   AutoStart.cancel('Auto-start cancelled.');
   stopAll();
