@@ -325,6 +325,10 @@ fun PlatformGameWebView(
                 // Inject the bot directly at document start (no blocking XHR, no remote code).
                 val injection = if (botScriptMode == BotScriptMode.NIX) BundledBot.injectionJs(context) else null
                 val documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                if (documentStartSupported) {
+                    // Always on, bot or not: repairs the client's stuck-touch camera bug.
+                    WebViewCompat.addDocumentStartJavaScript(this, SroInputBridge.TOUCH_GUARD_JS, setOf("*"))
+                }
                 if (injection != null && documentStartSupported) {
                     WebViewCompat.addDocumentStartJavaScript(this, injection, setOf("*"))
                 }
@@ -358,6 +362,7 @@ fun PlatformGameWebView(
                         if (!url.isNullOrBlank()) latestOnUrlChanged(url)
                         latestOnLoadingChanged(true, 10)
                         // Fallback for very old WebViews: inject as early as we can.
+                        if (!documentStartSupported) view.evaluateJavascript(SroInputBridge.TOUCH_GUARD_JS, null)
                         if (injection != null && !documentStartSupported) view.evaluateJavascript(injection, null)
                     }
 

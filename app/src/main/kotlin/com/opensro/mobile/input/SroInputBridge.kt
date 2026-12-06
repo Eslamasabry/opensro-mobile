@@ -64,6 +64,34 @@ object SroInputBridge {
         return sb.toString()
     }
 
+    /**
+     * Touch guard (document start, every page). The OpenSRO client ignores camera drags while a
+     * touch that began on UI is still open (platform.ts `uiTouches`), and only forgets it when that
+     * touch's pointerup/pointercancel reaches window. When the touched element is removed or redrawn
+     * mid-touch (NIX panel redraws, inventory drags) that event never arrives and the camera stays
+     * dead until reload. This records touches that start but never end so the app can cancel them.
+     */
+    const val TOUCH_GUARD_JS: String = """(function(){try{
+if(window.top!==window||window.__osmTouchGuard)return;window.__osmTouchGuard=true;
+var open=new Set();
+addEventListener('pointerdown',function(e){if(e.pointerType==='touch')open.add(e.pointerId);},true);
+function done(e){open.delete(e.pointerId);}
+addEventListener('pointerup',done,true);addEventListener('pointercancel',done,true);
+function gameCanvas(){var best=null,area=0,cs=document.querySelectorAll('canvas');
+for(var i=0;i<cs.length;i++){var r=cs[i].getBoundingClientRect(),a=r.width*r.height;if(a>area){area=a;best=cs[i];}}return best;}
+window.__osmReleaseStaleTouches=function(){if(!open.size)return 0;var ids=Array.from(open),t=gameCanvas()||document;
+ids.forEach(function(id){try{t.dispatchEvent(new PointerEvent('pointercancel',{pointerId:id,pointerType:'touch',isPrimary:true,bubbles:true}));}catch(_){}});
+open.clear();return ids.length;};
+}catch(e){}})();"""
+
+    /** Called once all fingers are lifted (Android side): cancels touches the page never saw end. */
+    const val RELEASE_STALE_TOUCHES_JS: String =
+        "(function(){try{return window.__osmReleaseStaleTouches?window.__osmReleaseStaleTouches():-1;}catch(e){return -1;}})()"
+
+    /** Manual fallback: the client's own window-blur handler clears all held keys, touches and drags. */
+    const val RESET_GAME_INPUT_JS: String =
+        "(function(){try{if(window.__osmReleaseStaleTouches)window.__osmReleaseStaleTouches();window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'));return true;}catch(e){return false;}})()"
+
     fun parseUserscriptVersion(scriptContent: String): String? {
         val lines = scriptContent.lineSequence().take(40)
         for (line in lines) {

@@ -401,6 +401,10 @@ private fun ControlsPage(model: GameModel) {
     }
 
     SettingsGroup("Camera") {
+        ActionRow("Fix stuck camera", "If dragging no longer turns the camera. Fixed automatically in most cases.") {
+            model.resetGameInput()
+        }
+        GroupDivider()
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

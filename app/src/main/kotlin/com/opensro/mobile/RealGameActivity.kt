@@ -9,11 +9,14 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.widget.Toast
@@ -30,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.opensro.mobile.input.SroInputBridge
 import com.opensro.mobile.input.SroKeys
 import com.opensro.mobile.model.AppSettings
 import com.opensro.mobile.model.GamepadButton
@@ -153,6 +157,7 @@ class RealGameActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        touchHandler.removeCallbacks(releaseStaleTouches)
         GameSession.removeListener(telemetryListener)
         if (isFinishing) KeepAliveService.stop(this)
         super.onDestroy()
@@ -198,6 +203,28 @@ class RealGameActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) model.panelOpen = false
+    }
+
+    // ---------------------------------------------------------------- Touch repair
+
+    private val touchHandler = Handler(Looper.getMainLooper())
+    private val releaseStaleTouches = Runnable {
+        controller?.evaluateJs(SroInputBridge.RELEASE_STALE_TOUCHES_JS)
+    }
+
+    /**
+     * Once every finger is lifted, ask the page to cancel any touch it never saw end
+     * (see SroInputBridge.TOUCH_GUARD_JS). Delayed so in-flight pointerups land first.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> touchHandler.removeCallbacks(releaseStaleTouches)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touchHandler.removeCallbacks(releaseStaleTouches)
+                touchHandler.postDelayed(releaseStaleTouches, STALE_TOUCH_DELAY_MS)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     // ---------------------------------------------------------------- Gamepad
@@ -306,6 +333,7 @@ class RealGameActivity : ComponentActivity() {
     private companion object {
         const val EXIT_CONFIRM_WINDOW_MS = 2000L
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
+        const val STALE_TOUCH_DELAY_MS = 600L
         val DPAD_AND_CONFIRM = setOf(
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,

@@ -135,6 +135,16 @@ class IntegrationFeaturesTest {
     }
 
     @Test
+    fun touchGuardTracksAndCancelsUnfinishedTouches() {
+        val g = SroInputBridge.TOUCH_GUARD_JS
+        assertTrue(g.contains("addEventListener('pointerdown'") && g.contains("'pointerup'") && g.contains("'pointercancel'"))
+        assertTrue(g.contains("new PointerEvent('pointercancel'"), "stale touches are cancelled, the client's own handlers clean up")
+        assertTrue(g.contains("window.top!==window"), "top frame only")
+        assertTrue(SroInputBridge.RELEASE_STALE_TOUCHES_JS.contains("__osmReleaseStaleTouches"))
+        assertTrue(SroInputBridge.RESET_GAME_INPUT_JS.contains("new Event('blur')"))
+    }
+
+    @Test
     fun formatIsCompactAndReadable() {
         assertEquals("999", Format.compact(999))
         assertEquals("1.2K", Format.compact(1_234))

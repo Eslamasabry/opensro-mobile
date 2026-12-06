@@ -225,6 +225,11 @@ class GameModel(
         }
     }
 
+    fun resetGameInput() {
+        val c = controller ?: return
+        c.evaluateJs(SroInputBridge.RESET_GAME_INPUT_JS) { notify("Touch input reset. Try the camera now.") }
+    }
+
     fun sendKey(key: SroKey) {
         controller?.sendKeyTap(key)
     }
