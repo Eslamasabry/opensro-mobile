@@ -37,7 +37,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            // Kept off: R8 does most of the size work, and resource optimization is fragile with this
+            // host's aarch64 aapt2 (see android.enableResourceOptimizations in gradle.properties).
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (keystoreProps != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
