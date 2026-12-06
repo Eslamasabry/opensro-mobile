@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,14 +13,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,11 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.opensro.core.bot.BotConfig
+import com.opensro.core.bot.BotMode
 import com.opensro.core.bot.BotRuntimeState
+import com.opensro.core.bot.TownStage
 import com.opensro.core.nav.SpotMatch
 import com.opensro.core.nav.WorldDataCatalog
 import com.opensro.core.protocol.TransportPhase
+import com.opensro.core.protocol.WorldPoint
 import com.opensro.core.world.WorldState
 import com.opensro.core.world.WorldStateStore
 import com.opensro.mobile.ui.theme.SroColors
@@ -57,10 +68,19 @@ fun MainDashboardScreen(
     botState: BotRuntimeState,
     catalog: WorldDataCatalog,
     onSelectEntity: (Long?) -> Unit,
+    onAttackEntity: (Long) -> Unit,
+    onWalkToPoint: (WorldPoint) -> Unit,
+    onSetHuntCenterHere: () -> Unit,
     onToggleIncludeMonster: (String) -> Unit,
     onToggleExcludeMonster: (String) -> Unit,
     onClearFilter: () -> Unit,
     onSelectSpot: (SpotMatch) -> Unit,
+    onFarmHere: (String) -> Unit,
+    onStartGoldFarm: (SpotMatch, String?, Boolean, Boolean) -> Unit,
+    onStartStopBot: () -> Unit,
+    onStartTownTrip: () -> Unit,
+    onUpdateBotConfig: ((BotConfig) -> BotConfig) -> Unit,
+    onSendChat: (Int, String) -> Unit,
     onReconnect: () -> Unit,
     onLaunch3DMode: () -> Unit,
     onDisconnectToRoster: () -> Unit,
@@ -68,6 +88,7 @@ fun MainDashboardScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val fmt = remember { NumberFormat.getNumberInstance(Locale.US) }
     val local = worldState.local
+    val isBotRunning = botState.mode != BotMode.IDLE
 
     Scaffold(
         containerColor = SroColors.Background,
@@ -76,7 +97,7 @@ fun MainDashboardScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
@@ -120,6 +141,7 @@ fun MainDashboardScreen(
                             OutlinedButton(
                                 onClick = onLaunch3DMode,
                                 border = BorderStroke(1.dp, SroColors.Border),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Text("3D", color = SroColors.Azure, fontWeight = FontWeight.Bold)
                             }
@@ -165,11 +187,67 @@ fun MainDashboardScreen(
                         }
                     }
 
+                    // Live Bot Status & One-Tap Controls
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(SroColors.SurfaceElevated, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            val stageSuffix = if (botState.townStage != TownStage.NONE) " (${botState.townStage.label})" else ""
+                            Text(
+                                text = "${botState.mode.label}$stageSuffix",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBotRunning) SroColors.Emerald else SroColors.Gold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = botState.statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SroColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = onStartTownTrip,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                border = BorderStroke(1.dp, SroColors.Border),
+                            ) {
+                                Text("Town", style = MaterialTheme.typography.labelMedium, color = SroColors.TextPrimary)
+                            }
+                            Button(
+                                onClick = onStartStopBot,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isBotRunning) SroColors.Crimson else SroColors.Emerald,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = if (isBotRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = if (isBotRunning) " Stop Bot" else " Start Bot",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
                     if (worldState.phase == TransportPhase.DISCONNECTED) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(SroColors.Crimson.copy(alpha = 0.14f))
+                                .background(SroColors.Crimson.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -206,12 +284,18 @@ fun MainDashboardScreen(
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Rounded.Person, contentDescription = "Character") },
-                    label = { Text("Char") },
+                    icon = { Icon(Icons.Rounded.Tune, contentDescription = "Bot Config") },
+                    label = { Text("Bot") },
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Rounded.Person, contentDescription = "Character") },
+                    label = { Text("Char") },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = "Logs") },
                     label = { Text("Logs") },
                 )
@@ -229,6 +313,10 @@ fun MainDashboardScreen(
                     botState = botState,
                     catalog = catalog,
                     onSelectEntity = onSelectEntity,
+                    onAttackEntity = onAttackEntity,
+                    onWalkToPoint = onWalkToPoint,
+                    onSetHuntCenterHere = onSetHuntCenterHere,
+                    onFarmHere = onFarmHere,
                     onToggleIncludeMonster = onToggleIncludeMonster,
                     onToggleExcludeMonster = onToggleExcludeMonster,
                 )
@@ -241,9 +329,19 @@ fun MainDashboardScreen(
                     onToggleExcludeMonster = onToggleExcludeMonster,
                     onClearFilter = onClearFilter,
                     onSelectSpot = onSelectSpot,
+                    onFarmHere = onFarmHere,
+                    onStartGoldFarm = onStartGoldFarm,
                 )
-                2 -> CharacterTab(worldState = worldState)
-                else -> LogsTab(worldState = worldState)
+                2 -> BotConfigTab(
+                    worldState = worldState,
+                    botState = botState,
+                    onUpdateConfig = onUpdateBotConfig,
+                )
+                3 -> CharacterTab(worldState = worldState)
+                else -> LogsTab(
+                    worldState = worldState,
+                    onSendChat = onSendChat,
+                )
             }
         }
     }

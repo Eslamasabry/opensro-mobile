@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,12 +14,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,12 +53,17 @@ fun FarmSpotsTab(
     onToggleExcludeMonster: (String) -> Unit,
     onClearFilter: () -> Unit,
     onSelectSpot: (SpotMatch) -> Unit,
+    onFarmHere: (String) -> Unit,
+    onStartGoldFarm: (SpotMatch, String?, Boolean, Boolean) -> Unit,
 ) {
     var subTab by remember { mutableIntStateOf(0) } // 0 = Nearby Mobs, 1 = Lower-Level Spots
     var targetLevel by remember(worldState.local.level) {
         mutableIntStateOf((worldState.local.level - 15).coerceIn(1, 88))
     }
     var townFilter by remember { mutableStateOf("ALL") }
+    var mobNameInput by remember { mutableStateOf("") }
+    var sellGear by remember { mutableStateOf(botState.config.sellOrdinaryGear) }
+    var limitLevelBand by remember { mutableStateOf(true) }
 
     val nearbyMobs: List<NearbyMonsterSummary> = remember(worldState.entities) {
         worldStore.nearbyMonstersGrouped()
@@ -77,7 +85,9 @@ fun FarmSpotsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
@@ -113,7 +123,7 @@ fun FarmSpotsTab(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "No live monsters in nearby sectors right now. Walk outside town to populate monsters.",
+                        text = "No live monsters in nearby sectors right now. Walk outside town or pick a Lower-Level Spot to auto-walk.",
                         modifier = Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = SroColors.TextSecondary,
@@ -129,24 +139,36 @@ fun FarmSpotsTab(
                             border = BorderStroke(1.dp, if (isOnly) SroColors.Gold else SroColors.Border),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${mob.name} (Lv.${mob.level})",
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = SroColors.TextPrimary,
-                                    )
-                                    Text(
-                                        text = "${mob.count} nearby • closest ${mob.minDistanceMeters.toInt()}m",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SroColors.TextSecondary,
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${mob.name} (Lv.${mob.level})",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SroColors.TextPrimary,
+                                        )
+                                        Text(
+                                            text = "${mob.count} nearby • closest ${mob.minDistanceMeters.toInt()}m",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SroColors.TextSecondary,
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onFarmHere(mob.name) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = SroColors.Emerald),
+                                    ) {
+                                        Text("Farm Here")
+                                    }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedButton(onClick = { onToggleIncludeMonster(mob.name) }) {
@@ -217,6 +239,25 @@ fun FarmSpotsTab(
                                 )
                             }
                     }
+                    OutlinedTextField(
+                        value = mobNameInput,
+                        onValueChange = { mobNameInput = it },
+                        label = { Text("Optional Mob Filter (e.g. Tiger)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = sellGear,
+                            onClick = { sellGear = !sellGear },
+                            label = { Text("Auto-Sell Gear") },
+                        )
+                        FilterChip(
+                            selected = limitLevelBand,
+                            onClick = { limitLevelBand = !limitLevelBand },
+                            label = { Text("Lock ±4 Lv Band") },
+                        )
+                    }
                 }
             }
 
@@ -235,7 +276,7 @@ fun FarmSpotsTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Lv.${match.spot.minLevel}–${match.spot.maxLevel} Spot • ${match.nearestTownName}",
                                     fontWeight = FontWeight.SemiBold,
@@ -248,8 +289,27 @@ fun FarmSpotsTab(
                                     color = SroColors.TextSecondary,
                                 )
                             }
-                            Button(onClick = { onSelectSpot(match) }) {
-                                Text(if (isSelected) "Selected" else "Pin Spot")
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = { onSelectSpot(match) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(if (isSelected) "Pinned" else "Pin")
+                                }
+                                Button(
+                                    onClick = {
+                                        onStartGoldFarm(
+                                            match,
+                                            mobNameInput.trim().takeIf { it.isNotEmpty() },
+                                            sellGear,
+                                            limitLevelBand,
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SroColors.Gold),
+                                ) {
+                                    Text("Walk & Farm", color = SroColors.Background, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

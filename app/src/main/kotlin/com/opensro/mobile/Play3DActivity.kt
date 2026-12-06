@@ -52,7 +52,6 @@ class Play3DActivity : ComponentActivity() {
                                 settings.apply {
                                     javaScriptEnabled = true
                                     domStorageEnabled = true
-                                    databaseEnabled = true
                                     cacheMode = WebSettings.LOAD_DEFAULT
                                     mediaPlaybackRequiresUserGesture = false
                                     useWideViewPort = true

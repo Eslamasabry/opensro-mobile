@@ -3,6 +3,7 @@ package com.opensro.mobile.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,16 +11,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,8 +36,13 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LogsTab(worldState: WorldState) {
+fun LogsTab(
+    worldState: WorldState,
+    onSendChat: (Int, String) -> Unit,
+) {
     var mode by remember { mutableIntStateOf(0) } // 0 = Chat, 1 = Protocol & Logs
+    var chatChannel by remember { mutableIntStateOf(1) } // 1 = All, 4 = Party, 5 = Guild
+    var chatDraft by remember { mutableStateOf("") }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     Column(
@@ -54,7 +65,10 @@ fun LogsTab(worldState: WorldState) {
         }
 
         if (mode == 0) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 items(worldState.chat.asReversed()) { msg ->
                     val channelColor = when (msg.channel) {
                         2 -> SroColors.Violet
@@ -85,6 +99,49 @@ fun LogsTab(worldState: WorldState) {
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val chanLabel = when (chatChannel) {
+                    4 -> "Party"
+                    5 -> "Guild"
+                    else -> "All"
+                }
+                OutlinedButton(
+                    onClick = {
+                        chatChannel = when (chatChannel) {
+                            1 -> 4
+                            4 -> 5
+                            else -> 1
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                ) {
+                    Text(chanLabel)
+                }
+                OutlinedTextField(
+                    value = chatDraft,
+                    onValueChange = { chatDraft = it },
+                    placeholder = { Text("Send in-game chat...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        val clean = chatDraft.trim()
+                        if (clean.isNotEmpty()) {
+                            onSendChat(chatChannel, clean)
+                            chatDraft = ""
+                        }
+                    },
+                    enabled = worldState.inWorld && chatDraft.isNotBlank(),
+                ) {
+                    Text("Send")
+                }
+            }
         } else {
             val diag = worldState.diagnostics
             Card(
@@ -108,7 +165,10 @@ fun LogsTab(worldState: WorldState) {
                 }
             }
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 items(worldState.logs.asReversed()) { log ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = SroColors.Surface),

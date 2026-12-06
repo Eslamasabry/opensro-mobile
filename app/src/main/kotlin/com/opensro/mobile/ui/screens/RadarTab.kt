@@ -4,15 +4,19 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -34,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -42,6 +47,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.opensro.core.bot.BotRuntimeState
 import com.opensro.core.nav.WorldDataCatalog
+import com.opensro.core.protocol.WorldPoint
 import com.opensro.core.world.EntityKind
 import com.opensro.core.world.MonsterRarity
 import com.opensro.core.world.WorldCoordinateMath
@@ -65,6 +71,10 @@ fun RadarTab(
     botState: BotRuntimeState,
     catalog: WorldDataCatalog,
     onSelectEntity: (Long?) -> Unit,
+    onAttackEntity: (Long) -> Unit,
+    onWalkToPoint: (WorldPoint) -> Unit,
+    onSetHuntCenterHere: () -> Unit,
+    onFarmHere: (String) -> Unit,
     onToggleIncludeMonster: (String) -> Unit,
     onToggleExcludeMonster: (String) -> Unit,
 ) {
@@ -109,6 +119,7 @@ fun RadarTab(
     }
 
     val selectedEntity = worldState.local.selectedTargetGid?.let { worldState.entities[it] }
+    val huntCenter = botState.config.huntCenterPoint()
 
     Column(
         modifier = Modifier
@@ -160,13 +171,36 @@ fun RadarTab(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { canvasSize = it }
-                    .pointerInput(projected) {
+                    .pointerInput(projected, playerPoint, rangeMeters, canvasSize) {
                         detectTapGestures { tap ->
                             val hit = projected
                                 .map { it to hypot((it.px - tap.x).toDouble(), (it.py - tap.y).toDouble()) }
                                 .filter { it.second <= 48.0 }
                                 .minByOrNull { it.second }
-                            onSelectEntity(hit?.first?.entity?.gid)
+                            if (hit != null) {
+                                onSelectEntity(hit.first.entity.gid)
+                            } else if (canvasSize.width > 0 && canvasSize.height > 0) {
+                                val radiusPx = min(canvasSize.width, canvasSize.height) * 0.45f
+                                if (radiusPx > 1f) {
+                                    val cx = canvasSize.width / 2f
+                                    val cy = canvasSize.height / 2f
+                                    val dxMeters = ((tap.x - cx) / radiusPx) * rangeMeters
+                                    val dzMeters = ((cy - tap.y) / radiusPx) * rangeMeters
+                                    val dxUnits = dxMeters * 10.0
+                                    val dzUnits = dzMeters * 10.0
+                                    val dest = if (WorldCoordinateMath.isDungeon(playerPoint.regionId)) {
+                                        playerPoint.copy(
+                                            x = (playerPoint.x + dxUnits).toFloat(),
+                                            z = (playerPoint.z + dzUnits).toFloat(),
+                                        )
+                                    } else {
+                                        val wx = WorldCoordinateMath.toWorldX(playerPoint.regionId, playerPoint.x) + dxUnits
+                                        val wz = WorldCoordinateMath.toWorldZ(playerPoint.regionId, playerPoint.z) + dzUnits
+                                        WorldCoordinateMath.toWorldPoint(wx, wz, playerPoint.y)
+                                    }
+                                    onWalkToPoint(dest)
+                                }
+                            }
                         }
                     },
             ) {
@@ -186,6 +220,53 @@ fun RadarTab(
                 }
                 drawLine(ringColor, Offset(cx - radiusPx, cy), Offset(cx + radiusPx, cy), strokeWidth = 1f)
                 drawLine(ringColor, Offset(cx, cy - radiusPx), Offset(cx, cy + radiusPx), strokeWidth = 1f)
+
+                // Saved hunt circle overlay
+                if (huntCenter != null) {
+                    val (dxUnits, dzUnits) = WorldCoordinateMath.worldDelta(playerPoint, huntCenter)
+                    if (!dxUnits.isNaN() && !dzUnits.isNaN()) {
+                        val hcx = (cx + ((dxUnits / 10.0) / rangeMeters) * radiusPx).toFloat()
+                        val hcy = (cy - ((dzUnits / 10.0) / rangeMeters) * radiusPx).toFloat()
+                        val hRadiusPx = (botState.config.huntRadiusMeters / rangeMeters) * radiusPx
+                        drawCircle(
+                            color = SroColors.Gold.copy(alpha = 0.08f),
+                            radius = hRadiusPx,
+                            center = Offset(hcx, hcy),
+                        )
+                        drawCircle(
+                            color = SroColors.Gold.copy(alpha = 0.6f),
+                            radius = hRadiusPx,
+                            center = Offset(hcx, hcy),
+                            style = Stroke(
+                                width = 2f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)),
+                            ),
+                        )
+                    }
+                }
+
+                // Planned walking route preview polyline (cyan)
+                val route = botState.activeRoutePreview
+                if (route.isNotEmpty()) {
+                    val routePath = Path().apply {
+                        moveTo(cx, cy)
+                        for (wp in route) {
+                            val (dxUnits, dzUnits) = WorldCoordinateMath.worldDelta(playerPoint, wp)
+                            if (dxUnits.isNaN() || dzUnits.isNaN()) break
+                            val wx = (cx + ((dxUnits / 10.0) / rangeMeters) * radiusPx).toFloat()
+                            val wy = (cy - ((dzUnits / 10.0) / rangeMeters) * radiusPx).toFloat()
+                            lineTo(wx, wy)
+                        }
+                    }
+                    drawPath(
+                        path = routePath,
+                        color = Color(0xFF4CC9F0),
+                        style = Stroke(
+                            width = 3f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                        ),
+                    )
+                }
 
                 val filter = botState.config.monsterFilter
                 for (dot in projected) {
@@ -269,6 +350,28 @@ fun RadarTab(
                 Text("● Loot", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFD166))
                 Text("■ NPC", style = MaterialTheme.typography.labelSmall, color = SroColors.Teal)
             }
+
+            // Top-right quick Set Spot pill
+            OutlinedButton(
+                onClick = onSetHuntCenterHere,
+                border = BorderStroke(1.dp, SroColors.Gold.copy(alpha = 0.7f)),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+            ) {
+                Text("Set Spot", style = MaterialTheme.typography.labelMedium, color = SroColors.Gold)
+            }
+
+            // Tap empty space hint bottom-left
+            Text(
+                text = "Tap empty space to walk",
+                style = MaterialTheme.typography.labelSmall,
+                color = SroColors.TextSecondary.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp),
+            )
         }
 
         if (selectedEntity != null) {
@@ -285,14 +388,13 @@ fun RadarTab(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = buildString {
                                 append(selectedEntity.name)
@@ -308,7 +410,24 @@ fun RadarTab(
                         )
                     }
                     if (isMonster) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Button(
+                                onClick = { onAttackEntity(selectedEntity.gid) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SroColors.Crimson),
+                            ) {
+                                Text("Attack")
+                            }
+                            Button(
+                                onClick = { onFarmHere(selectedEntity.name) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SroColors.Emerald),
+                            ) {
+                                Text("Farm Here")
+                            }
                             OutlinedButton(onClick = { onToggleIncludeMonster(selectedEntity.name) }) {
                                 Text(
                                     text = if (isOnly) "Only ✓" else "Only",

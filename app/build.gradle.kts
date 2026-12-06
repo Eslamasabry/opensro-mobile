@@ -11,8 +11,8 @@ android {
         applicationId = "com.opensro.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.0.0-alpha1"
+        versionCode = 5
+        versionName = "2.0.0"
     }
 
     buildFeatures {
@@ -38,6 +38,7 @@ dependencies {
     implementation(project(":core:bot"))
 
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)

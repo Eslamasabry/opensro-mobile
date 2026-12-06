@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.opensro.core.bot.BotMode
 import com.opensro.mobile.session.AppScreen
 import com.opensro.mobile.ui.screens.CharacterSelectScreen
 import com.opensro.mobile.ui.screens.LoginScreen
@@ -53,11 +54,33 @@ class MainActivity : ComponentActivity() {
                         worldStore = controller.worldStore,
                         botState = botState,
                         catalog = controller.worldDataCatalog,
-                        onSelectEntity = controller.worldStore::selectTarget,
+                        onSelectEntity = controller::selectEntity,
+                        onAttackEntity = controller::attackEntity,
+                        onWalkToPoint = controller.botEngine::walkToPoint,
+                        onSetHuntCenterHere = { controller.botEngine.setHuntCenterHere() },
                         onToggleIncludeMonster = controller.botEngine::toggleIncludeMonster,
                         onToggleExcludeMonster = controller.botEngine::toggleExcludeMonster,
                         onClearFilter = controller.botEngine::clearMonsterFilter,
                         onSelectSpot = controller.botEngine::selectSpot,
+                        onFarmHere = { mobName -> controller.botEngine.farmHereForMonster(mobName) },
+                        onStartGoldFarm = { spotMatch, mobName, sellGear, limitBand ->
+                            controller.botEngine.startGoldFarm(
+                                spotMatch = spotMatch,
+                                mobName = mobName,
+                                sellGear = sellGear,
+                                limitLevelBand = limitBand,
+                            )
+                        },
+                        onStartStopBot = {
+                            if (botState.mode == BotMode.IDLE) {
+                                controller.botEngine.startHunting()
+                            } else {
+                                controller.botEngine.stop()
+                            }
+                        },
+                        onStartTownTrip = controller.botEngine::startTownTrip,
+                        onUpdateBotConfig = controller.botEngine::updateConfig,
+                        onSendChat = controller::sendChat,
                         onReconnect = controller::reconnectNative,
                         onLaunch3DMode = ::launch3DPlayMode,
                         onDisconnectToRoster = controller::disconnectToRoster,
