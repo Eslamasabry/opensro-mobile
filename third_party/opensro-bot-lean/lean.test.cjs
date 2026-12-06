@@ -9341,6 +9341,12 @@ test('mobile fork: sBot rotation goes round-robin and waits for the last action'
   f.advance(2500);
   assert.equal(f.Combat.busy(), false, 'free after the action');
 });
+test('mobile fork: a defensive fight near town does not restart the town cycle', () => {
+  const f = fixture();
+  f.Town.cfg().enabled = true;
+  f.Hunt.defending = true;
+  assert.equal(f.Controller.townReturn(), false);
+});
 test('mobile fork: a fight on the way does not start buff swaps until the hunting spot', () => {
   const f = buffGearFixture();
   f.World.simOffset = 0;

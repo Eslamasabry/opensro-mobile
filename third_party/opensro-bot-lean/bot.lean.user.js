@@ -12169,6 +12169,8 @@ const Controller = {
   townReturn() {
     const c = Town.cfg();
     if (!c.enabled) return false;
+    // Mobile fork: a fight on the way out of town (defence) is not a revive in town: no second town cycle.
+    if (Hunt.defending) return false;
     // Leveling: a town that is not the saved one becomes it (Town.follow), instead of a walk across the map.
     Town.follow();
     const here = Town.detect(), home = Town.detect(c.vendor || c.storage || c.arrival || {});
