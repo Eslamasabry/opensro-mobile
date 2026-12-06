@@ -30,17 +30,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.opensro.mobile.input.SroInputBridge
+import com.opensro.mobile.input.SroKey
 import com.opensro.mobile.model.AppSettings
 import com.opensro.mobile.model.BotScriptMode
+import com.opensro.mobile.model.GamepadDefaults
 import com.opensro.mobile.model.OrientationMode
 import com.opensro.mobile.model.ServerPreset
 import com.opensro.mobile.model.UrlSanitizer
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 object AndroidPlatformContext {
@@ -55,21 +52,15 @@ object AndroidPlatformContext {
 }
 
 class AndroidSettingsStore(context: Context) : SettingsStore {
-    private val prefs = context.applicationContext.getSharedPreferences(
-        PREFS_NAME,
-        Context.MODE_PRIVATE,
-    )
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun load(): AppSettings {
-        val presetName = prefs.getString(KEY_SERVER_PRESET, ServerPreset.PLAY.name)
-        val preset = ServerPreset.entries.firstOrNull { it.name == presetName } ?: ServerPreset.PLAY
-
-        val orientationName = prefs.getString(KEY_ORIENTATION, OrientationMode.LANDSCAPE_LOCK.name)
-        val orientation = OrientationMode.entries.firstOrNull { it.name == orientationName }
+        val preset = ServerPreset.entries.firstOrNull { it.name == prefs.getString(KEY_SERVER_PRESET, null) }
+            ?: ServerPreset.PLAY
+        val orientation = OrientationMode.entries.firstOrNull { it.name == prefs.getString(KEY_ORIENTATION, null) }
             ?: OrientationMode.LANDSCAPE_LOCK
-
-        val botModeName = prefs.getString(KEY_BOT_SCRIPT_MODE, BotScriptMode.NIX.name)
-        val botMode = BotScriptMode.entries.firstOrNull { it.name == botModeName }
+        // Old builds may have stored "OSB" (removed): fall back to the bundled NIX bot.
+        val botMode = BotScriptMode.entries.firstOrNull { it.name == prefs.getString(KEY_BOT_SCRIPT_MODE, null) }
             ?: BotScriptMode.NIX
 
         return AppSettings(
@@ -84,6 +75,13 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             showSideShortcuts = prefs.getBoolean(KEY_SHOW_SHORTCUTS, false),
             overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.72f).coerceIn(0.30f, 1.0f),
             backSendsEscape = prefs.getBoolean(KEY_BACK_SENDS_ESCAPE, true),
+            showStatusPill = prefs.getBoolean(KEY_STATUS_PILL, false),
+            nativeBotPanel = prefs.getBoolean(KEY_NATIVE_BOT_PANEL, true),
+            pictureInPicture = prefs.getBoolean(KEY_PIP, true),
+            liveNotification = prefs.getBoolean(KEY_LIVE_NOTIFICATION, true),
+            autoRecover = prefs.getBoolean(KEY_AUTO_RECOVER, true),
+            controlScale = prefs.getFloat(KEY_CONTROL_SCALE, 1.0f).coerceIn(0.8f, 1.5f),
+            gamepadBindings = GamepadDefaults.decode(prefs.getString(KEY_GAMEPAD_BINDINGS, null)),
         )
     }
 
@@ -100,6 +98,13 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_SHOW_SHORTCUTS, settings.showSideShortcuts)
             .putFloat(KEY_OVERLAY_OPACITY, settings.clampedOpacity())
             .putBoolean(KEY_BACK_SENDS_ESCAPE, settings.backSendsEscape)
+            .putBoolean(KEY_STATUS_PILL, settings.showStatusPill)
+            .putBoolean(KEY_NATIVE_BOT_PANEL, settings.nativeBotPanel)
+            .putBoolean(KEY_PIP, settings.pictureInPicture)
+            .putBoolean(KEY_LIVE_NOTIFICATION, settings.liveNotification)
+            .putBoolean(KEY_AUTO_RECOVER, settings.autoRecover)
+            .putFloat(KEY_CONTROL_SCALE, settings.clampedScale())
+            .putString(KEY_GAMEPAD_BINDINGS, GamepadDefaults.encode(settings.gamepadBindings))
             .apply()
     }
 
@@ -116,189 +121,55 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_SHOW_SHORTCUTS = "show_side_shortcuts"
         const val KEY_OVERLAY_OPACITY = "overlay_opacity"
         const val KEY_BACK_SENDS_ESCAPE = "back_sends_escape"
+        const val KEY_STATUS_PILL = "status_pill"
+        const val KEY_NATIVE_BOT_PANEL = "native_bot_panel"
+        const val KEY_PIP = "picture_in_picture"
+        const val KEY_LIVE_NOTIFICATION = "live_notification"
+        const val KEY_AUTO_RECOVER = "auto_recover"
+        const val KEY_CONTROL_SCALE = "control_scale"
+        const val KEY_GAMEPAD_BINDINGS = "gamepad_bindings"
     }
 }
 
-class AndroidBotScriptRepository(context: Context) : BotScriptRepository {
-    private val appContext = context.applicationContext
-    private val mainHandler = Handler(Looper.getMainLooper())
+/**
+ * The NIX fork bundled in assets (built from third_party/opensro-bot-lean via tools/build-nix.sh).
+ * The injection script is ~3 MB, so it is prepared once, off the main thread, at app start.
+ */
+object BundledBot {
+    private const val ASSET_PATH = "userscripts/nix.user.js"
     private val executor = Executors.newSingleThreadExecutor()
 
-    override fun currentState(mode: BotScriptMode): BotScriptState {
-        if (mode == BotScriptMode.OFF) {
-            return BotScriptState(mode = BotScriptMode.OFF)
-        }
-        if (mode == BotScriptMode.NIX) {
-            val bundledVersion = readBundledAssetVersion()
-            if (bundledVersion != null) {
-                return BotScriptState(
-                    mode = mode,
-                    cachedVersion = bundledVersion,
-                )
-            }
-        }
-        val file = scriptFile(appContext, mode)
-        val version = file?.let(::readUserscriptVersion)
-        return BotScriptState(
-            mode = mode,
-            cachedVersion = version,
-        )
+    @Volatile
+    private var injection: String? = null
+
+    @Volatile
+    var version: String? = null
+        private set
+
+    fun preload(context: Context) {
+        val app = context.applicationContext
+        executor.execute { runCatching { load(app) } }
     }
 
-    override fun ensureScriptReady(
-        mode: BotScriptMode,
-        forceRefresh: Boolean,
-        onComplete: (BotScriptState) -> Unit,
-    ) {
-        if (mode == BotScriptMode.OFF) {
-            mainHandler.post { onComplete(BotScriptState(mode = BotScriptMode.OFF)) }
-            return
-        }
+    /** Blocks only if [preload] has not finished yet. */
+    fun injectionJs(context: Context): String? = injection ?: synchronized(this) { injection ?: load(context.applicationContext) }
 
-        val existing = currentState(mode)
-        if (mode == BotScriptMode.NIX && existing.cachedVersion != null) {
-            mainHandler.post { onComplete(existing) }
-            return
-        }
-        if (!forceRefresh && existing.cachedVersion != null) {
-            mainHandler.post { onComplete(existing) }
-            return
-        }
-
-        executor.execute {
-            val result = downloadScript(mode)
-            mainHandler.post { onComplete(result) }
-        }
-    }
-
-    private fun downloadScript(mode: BotScriptMode): BotScriptState {
-        val dest = scriptFile(appContext, mode)
-            ?: return BotScriptState(mode = mode, errorMessage = "Invalid cache path")
-
-        return runCatching {
-            val conn = (URL(mode.scriptUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "OpenSRO-Mobile/1.1")
-            }
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    return@runCatching BotScriptState(
-                        mode = mode,
-                        cachedVersion = readUserscriptVersion(dest),
-                        errorMessage = "HTTP $code",
-                    )
-                }
-
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.size <= MIN_VALID_SCRIPT_BYTES || bytes.size > MAX_SCRIPT_BYTES) {
-                    return@runCatching BotScriptState(
-                        mode = mode,
-                        cachedVersion = readUserscriptVersion(dest),
-                        errorMessage = "Unexpected script size (${bytes.size} B)",
-                    )
-                }
-
-                val headerSample = String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8)
-                if (!headerSample.contains("// ==UserScript==")) {
-                    return@runCatching BotScriptState(
-                        mode = mode,
-                        cachedVersion = readUserscriptVersion(dest),
-                        errorMessage = "Invalid userscript header",
-                    )
-                }
-
-                dest.parentFile?.mkdirs()
-                val tmp = File(dest.parentFile, "${dest.name}.tmp")
-                tmp.writeBytes(bytes)
-                if (!tmp.renameTo(dest)) {
-                    tmp.copyTo(dest, overwrite = true)
-                    tmp.delete()
-                }
-
-                val parsedVersion = SroInputBridge.parseUserscriptVersion(headerSample) ?: "cached"
-                BotScriptState(
-                    mode = mode,
-                    cachedVersion = parsedVersion,
-                )
-            } finally {
-                conn.disconnect()
-            }
-        }.getOrElse { err ->
-            BotScriptState(
-                mode = mode,
-                cachedVersion = readUserscriptVersion(dest),
-                errorMessage = err.message ?: "Download failed",
-            )
-        }
-    }
-
-    private fun readUserscriptVersion(file: File): String? {
-        if (!file.isFile || file.length() <= MIN_VALID_SCRIPT_BYTES) return null
-        return runCatching {
-            val buffer = ByteArray(4096)
-            val read = FileInputStream(file).use { input -> input.read(buffer) }
-            if (read <= 0) return null
-            val header = String(buffer, 0, read, Charsets.UTF_8)
-            SroInputBridge.parseUserscriptVersion(header)
-                ?: if (header.contains("// ==UserScript==")) "cached" else null
-        }.getOrNull()
-    }
-
-    private fun readBundledAssetVersion(): String? =
-        runCatching {
-            appContext.assets.open(BUNDLED_NIX_ASSET_PATH).use { input ->
-                val buffer = ByteArray(4096)
-                val read = input.read(buffer)
-                if (read <= 0) return null
-                val header = String(buffer, 0, read, Charsets.UTF_8)
-                val parsed = SroInputBridge.parseUserscriptVersion(header)
-                    ?: if (header.contains("// ==UserScript==")) "local" else return null
-                "$parsed (local)"
-            }
-        }.getOrNull()
-
-    companion object {
-        const val MIN_VALID_SCRIPT_BYTES = 1024L
-        private const val MAX_SCRIPT_BYTES = 8 * 1024 * 1024
-        private const val BUNDLED_NIX_ASSET_PATH = "userscripts/nix.user.js"
-
-        fun openScriptStream(
-            context: Context,
-            mode: BotScriptMode,
-        ): InputStream? {
-            if (mode == BotScriptMode.OFF) return null
-            if (mode == BotScriptMode.NIX) {
-                val assetStream = runCatching {
-                    context.applicationContext.assets.open(BUNDLED_NIX_ASSET_PATH)
-                }.getOrNull()
-                if (assetStream != null) return assetStream
-            }
-            val file = scriptFile(context, mode) ?: return null
-            return if (file.isFile && file.length() > MIN_VALID_SCRIPT_BYTES) {
-                FileInputStream(file)
-            } else {
-                null
-            }
-        }
-
-        fun scriptFile(
-            context: Context,
-            mode: BotScriptMode,
-        ): File? {
-            if (mode == BotScriptMode.OFF || mode.cacheFileName.isEmpty()) return null
-            val dir = File(context.applicationContext.filesDir, "userscripts")
-            return File(dir, mode.cacheFileName)
-        }
+    @Synchronized
+    private fun load(context: Context): String? {
+        injection?.let { return it }
+        val source = runCatching {
+            context.assets.open(ASSET_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull() ?: return null
+        version = SroInputBridge.parseUserscriptVersion(source.take(4096))
+        return SroInputBridge.inlineBotInjectionJs(source).also { injection = it }
     }
 }
 
-private class GameWebView(context: Context) : WebView(context) {
+class GameWebView(context: Context) : WebView(context) {
     @Volatile
     var keepAliveInBackground: Boolean = true
 
+    /** Pretend to stay visible so the game loop and bot timers are not throttled in background. */
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (keepAliveInBackground && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE)
@@ -311,11 +182,19 @@ private class GameWebView(context: Context) : WebView(context) {
 class AndroidGameWebViewActions(
     private val webView: WebView,
 ) : GameWebViewActions {
+    @Volatile
+    private var destroyed = false
+
+    fun markDestroyed() {
+        destroyed = true
+    }
+
     private inline fun runOnWebViewThread(crossinline block: () -> Unit) {
+        if (destroyed) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
         } else {
-            webView.post { block() }
+            webView.post { if (!destroyed) block() }
         }
     }
 
@@ -328,66 +207,59 @@ class AndroidGameWebViewActions(
         runOnWebViewThread { webView.reload() }
     }
 
-    override fun canGoBack(): Boolean = webView.canGoBack()
+    override fun canGoBack(): Boolean = !destroyed && webView.canGoBack()
 
     override fun goBack() {
-        runOnWebViewThread {
-            if (webView.canGoBack()) {
-                webView.goBack()
-            }
-        }
+        runOnWebViewThread { if (webView.canGoBack()) webView.goBack() }
     }
 
-    override fun evaluateJs(
-        script: String,
-        onResult: ((String?) -> Unit)?,
-    ) {
-        runOnWebViewThread {
-            webView.evaluateJavascript(script) { value ->
-                onResult?.invoke(value)
-            }
+    override fun evaluateJs(script: String, onResult: ((String?) -> Unit)?) {
+        if (destroyed) {
+            onResult?.invoke(null)
+            return
         }
+        runOnWebViewThread { webView.evaluateJavascript(script) { value -> onResult?.invoke(value) } }
     }
 
     override fun clearCache() {
         runOnWebViewThread { webView.clearCache(true) }
     }
 
-    override fun sendBotHotkey(action: BotHotkeyAction) {
-        val (keyCode, meta) = when (action) {
-            BotHotkeyAction.TOGGLE_F8 -> KeyEvent.KEYCODE_F8 to 0
-            BotHotkeyAction.MINIMIZE_F6 -> KeyEvent.KEYCODE_F6 to 0
-            BotHotkeyAction.FOLD_F7 -> KeyEvent.KEYCODE_F7 to 0
-            BotHotkeyAction.HIDE_SHIFT_F7 -> KeyEvent.KEYCODE_F7 to KeyEvent.META_SHIFT_ON
-        }
+    override fun sendNativeKey(key: SroKey, down: Boolean, shift: Boolean) {
+        val keyCode = KeyEvent.keyCodeFromString("KEYCODE_" + nativeName(key))
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return
+        val meta = if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
         runOnWebViewThread {
-            webView.requestFocus()
+            if (!webView.hasFocus()) webView.requestFocus()
             val now = SystemClock.uptimeMillis()
-            webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
-            webView.dispatchKeyEvent(KeyEvent(now, now + 20, KeyEvent.ACTION_UP, keyCode, 0, meta))
+            val action = if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+            webView.dispatchKeyEvent(KeyEvent(now, now, action, keyCode, 0, meta))
         }
     }
 
+    private fun nativeName(key: SroKey): String = when {
+        key.domCode.startsWith("Key") -> key.domCode.removePrefix("Key")
+        key.domCode.startsWith("Digit") -> key.domCode.removePrefix("Digit")
+        key.domCode == "Escape" -> "ESCAPE"
+        key.domCode == "Enter" -> "ENTER"
+        key.domCode == "Tab" -> "TAB"
+        key.domCode == "ArrowUp" -> "DPAD_UP"
+        key.domCode == "ArrowDown" -> "DPAD_DOWN"
+        key.domCode == "ArrowLeft" -> "DPAD_LEFT"
+        key.domCode == "ArrowRight" -> "DPAD_RIGHT"
+        else -> key.domCode.uppercase() // F1..F12
+    }
+
     fun flushCookies() {
-        runOnWebViewThread {
-            CookieManager.getInstance().flush()
-        }
+        runOnWebViewThread { CookieManager.getInstance().flush() }
     }
 }
 
 fun platformEngineSummary(): String {
     val context = AndroidPlatformContext.getOrNull() ?: return "Android WebView"
-    val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull()
-    return if (pkg != null) {
-        val version = pkg.versionName?.takeIf { it.isNotBlank() }
-        if (version != null) {
-            "Android WebView (${pkg.packageName} $version)"
-        } else {
-            "Android WebView (${pkg.packageName})"
-        }
-    } else {
-        "Android WebView"
-    }
+    val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull() ?: return "Android WebView"
+    val version = pkg.versionName?.takeIf { it.isNotBlank() }
+    return if (version != null) "${pkg.packageName} $version" else pkg.packageName
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -403,29 +275,23 @@ fun PlatformGameWebView(
     onPageError: (String?) -> Unit,
     onRenderProcessCrashed: () -> Unit,
     modifier: Modifier = Modifier,
+    onPageStarted: (String?) -> Unit = {},
 ) {
     val latestConfiguredUrl by rememberUpdatedState(configuredUrl)
-    val latestBotMode by rememberUpdatedState(botScriptMode)
-    val latestOnControllerReady by rememberUpdatedState(onControllerReady)
     val latestOnUrlChanged by rememberUpdatedState(onUrlChanged)
     val latestOnLoadingChanged by rememberUpdatedState(onLoadingChanged)
     val latestOnPageError by rememberUpdatedState(onPageError)
     val latestOnRenderProcessCrashed by rememberUpdatedState(onRenderProcessCrashed)
+    val latestOnPageStarted by rememberUpdatedState(onPageStarted)
 
     AndroidView(
         modifier = modifier,
         factory = { context ->
             GameWebView(context).apply {
                 this.keepAliveInBackground = keepAliveInBackground
-                setRendererPriorityPolicy(
-                    WebView.RENDERER_PRIORITY_IMPORTANT,
-                    !keepAliveInBackground,
-                )
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                setBackgroundColor(Color.parseColor("#101820"))
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !keepAliveInBackground)
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(Color.parseColor("#0B1118"))
                 setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 isFocusable = true
                 isFocusableInTouchMode = true
@@ -436,7 +302,6 @@ fun PlatformGameWebView(
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
-                    databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
@@ -456,116 +321,52 @@ fun PlatformGameWebView(
                     setAcceptThirdPartyCookies(gameWebView, true)
                 }
 
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    WebViewCompat.addDocumentStartJavaScript(
-                        this,
-                        SroInputBridge.documentStartBotLoaderJs(),
-                        setOf("*"),
-                    )
+                // Inject the bot directly at document start (no blocking XHR, no remote code).
+                val injection = if (botScriptMode == BotScriptMode.NIX) BundledBot.injectionJs(context) else null
+                val documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                if (injection != null && documentStartSupported) {
+                    WebViewCompat.addDocumentStartJavaScript(this, injection, setOf("*"))
                 }
 
                 webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): WebResourceResponse? {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val path = request.url?.path.orEmpty()
-                        if (path == SroInputBridge.VIRTUAL_BOT_SCRIPT_PATH) {
-                            val mode = latestBotMode
-                            val stream = AndroidBotScriptRepository.openScriptStream(view.context, mode)
-                            return if (stream != null) {
-                                WebResourceResponse(
-                                    "application/javascript",
-                                    "utf-8",
-                                    200,
-                                    "OK",
-                                    mapOf("Cache-Control" to "no-store"),
-                                    stream,
-                                )
-                            } else {
-                                WebResourceResponse(
-                                    "application/javascript",
-                                    "utf-8",
-                                    204,
-                                    "No Content",
-                                    mapOf("Cache-Control" to "no-store"),
-                                    ByteArrayInputStream(ByteArray(0)),
-                                )
-                            }
+                        if (!path.startsWith(SroInputBridge.VIRTUAL_NAVDATA_PREFIX)) return null
+                        val fileName = SroInputBridge.sanitizeNavdataFilename(path)
+                        val stream = fileName?.let {
+                            runCatching { view.context.applicationContext.assets.open("worlddata/nav/$it") }.getOrNull()
                         }
-                        if (path.startsWith(SroInputBridge.VIRTUAL_NAVDATA_PREFIX)) {
-                            val fileName = SroInputBridge.sanitizeNavdataFilename(path)
-                            val assetStream = if (fileName != null) {
-                                runCatching {
-                                    view.context.applicationContext.assets.open("worlddata/nav/$fileName")
-                                }.getOrNull()
-                            } else {
-                                null
-                            }
-                            return if (assetStream != null) {
-                                WebResourceResponse(
-                                    "application/octet-stream",
-                                    null,
-                                    200,
-                                    "OK",
-                                    mapOf("Cache-Control" to "max-age=86400"),
-                                    assetStream,
-                                )
-                            } else {
-                                WebResourceResponse(
-                                    "application/octet-stream",
-                                    null,
-                                    404,
-                                    "Not Found",
-                                    mapOf("Cache-Control" to "no-store"),
-                                    ByteArrayInputStream(ByteArray(0)),
-                                )
-                            }
+                        return if (stream != null) {
+                            WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Cache-Control" to "max-age=86400"), stream)
+                        } else {
+                            WebResourceResponse("application/octet-stream", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
                         }
-                        return super.shouldInterceptRequest(view, request)
                     }
 
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val target = request.url?.toString().orEmpty()
                         if (target.isEmpty()) return false
-                        if (UrlSanitizer.isInAppHost(target, latestConfiguredUrl)) {
-                            return false
-                        }
+                        if (UrlSanitizer.isInAppHost(target, latestConfiguredUrl)) return false
                         openExternalUri(view.context, request.url)
                         return true
                     }
 
-                    override fun onPageStarted(
-                        view: WebView,
-                        url: String?,
-                        favicon: android.graphics.Bitmap?,
-                    ) {
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                         latestOnPageError(null)
-                        if (!url.isNullOrBlank()) {
-                            latestOnUrlChanged(url)
-                        }
+                        latestOnPageStarted(url)
+                        if (!url.isNullOrBlank()) latestOnUrlChanged(url)
                         latestOnLoadingChanged(true, 10)
+                        // Fallback for very old WebViews: inject as early as we can.
+                        if (injection != null && !documentStartSupported) view.evaluateJavascript(injection, null)
                     }
 
-                    override fun onPageFinished(
-                        view: WebView,
-                        url: String?,
-                    ) {
-                        if (!url.isNullOrBlank()) {
-                            latestOnUrlChanged(url)
-                        }
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        if (!url.isNullOrBlank()) latestOnUrlChanged(url)
                         latestOnLoadingChanged(false, 100)
                         CookieManager.getInstance().flush()
                     }
 
-                    override fun onReceivedError(
-                        view: WebView,
-                        request: WebResourceRequest,
-                        error: WebResourceError,
-                    ) {
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                         if (request.isForMainFrame) {
                             val detail = error.description?.toString()?.takeIf { it.isNotBlank() }
                                 ?: "Network error (${error.errorCode})"
@@ -573,36 +374,34 @@ fun PlatformGameWebView(
                         }
                     }
 
-                    override fun onRenderProcessGone(
-                        view: WebView,
-                        detail: RenderProcessGoneDetail,
-                    ): Boolean {
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        // This WebView is now unusable. The caller swaps in a fresh instance
+                        // (Compose key change), whose onRelease destroys this one.
+                        (view.tag as? AndroidGameWebViewActions)?.markDestroyed()
                         latestOnRenderProcessCrashed()
                         return true
                     }
                 }
 
                 webChromeClient = object : WebChromeClient() {
-                    override fun onProgressChanged(
-                        view: WebView,
-                        newProgress: Int,
-                    ) {
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
                         latestOnLoadingChanged(newProgress < 100, newProgress)
                     }
 
-                    override fun onCreateWindow(
-                        view: WebView,
-                        isDialog: Boolean,
-                        isUserGesture: Boolean,
-                        resultMsg: Message?,
-                    ): Boolean {
+                    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
                         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        // A throwaway WebView only used to learn the popup's target URL; always destroyed.
                         val child = WebView(view.context)
+                        var released = false
+                        val release = {
+                            if (!released) {
+                                released = true
+                                child.stopLoading()
+                                child.destroy()
+                            }
+                        }
                         child.webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                childView: WebView,
-                                request: WebResourceRequest,
-                            ): Boolean {
+                            override fun shouldOverrideUrlLoading(childView: WebView, request: WebResourceRequest): Boolean {
                                 val target = request.url?.toString().orEmpty()
                                 if (target.isNotEmpty()) {
                                     if (UrlSanitizer.isInAppHost(target, latestConfiguredUrl)) {
@@ -611,42 +410,36 @@ fun PlatformGameWebView(
                                         openExternalUri(view.context, request.url)
                                     }
                                 }
-                                childView.destroy()
+                                childView.post { release() }
                                 return true
                             }
                         }
                         transport.webView = child
                         resultMsg.sendToTarget()
+                        Handler(Looper.getMainLooper()).postDelayed({ release() }, POPUP_TIMEOUT_MS)
                         return true
                     }
 
                     override fun onPermissionRequest(request: PermissionRequest?) {
                         if (request == null) return
                         val requested = request.resources ?: emptyArray()
-                        val safeResources = requested
-                            .filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
-                            .toTypedArray()
-                        if (safeResources.isNotEmpty() && safeResources.size == requested.size) {
-                            request.grant(safeResources)
-                        } else {
-                            request.deny()
-                        }
+                        val safe = requested.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }.toTypedArray()
+                        if (safe.isNotEmpty() && safe.size == requested.size) request.grant(safe) else request.deny()
                     }
                 }
 
-                latestOnControllerReady(AndroidGameWebViewActions(this))
-                val startUrl = UrlSanitizer.sanitize(initialUrl) ?: UrlSanitizer.DEFAULT_PLAY_URL
-                loadUrl(startUrl)
+                val actions = AndroidGameWebViewActions(this)
+                tag = actions
+                onControllerReady(actions)
+                loadUrl(UrlSanitizer.sanitize(initialUrl) ?: UrlSanitizer.DEFAULT_PLAY_URL)
             }
         },
         update = { webView ->
             webView.keepAliveInBackground = keepAliveInBackground
-            webView.setRendererPriorityPolicy(
-                WebView.RENDERER_PRIORITY_IMPORTANT,
-                !keepAliveInBackground,
-            )
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !keepAliveInBackground)
         },
         onRelease = { webView ->
+            (webView.tag as? AndroidGameWebViewActions)?.markDestroyed()
             webView.keepAliveInBackground = false
             CookieManager.getInstance().flush()
             webView.stopLoading()
@@ -655,17 +448,13 @@ fun PlatformGameWebView(
     )
 }
 
-private fun openExternalUri(
-    context: Context,
-    uri: Uri?,
-) {
+private const val POPUP_TIMEOUT_MS = 15_000L
+
+private fun openExternalUri(context: Context, uri: Uri?) {
     if (uri == null) return
     val scheme = uri.scheme?.lowercase()
     if (scheme != "http" && scheme != "https") return
     runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

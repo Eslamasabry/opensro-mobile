@@ -147,11 +147,12 @@ class OpenSroSharedTest {
     }
 
     @Test
-    fun documentStartLoaderAndUserscriptVersionParsingWorkCleanly() {
-        val loaderJs = SroInputBridge.documentStartBotLoaderJs()
-        assertTrue(loaderJs.contains("window.top !== window"))
+    fun inlineInjectionAndUserscriptVersionParsingWorkCleanly() {
+        val loaderJs = SroInputBridge.inlineBotInjectionJs("console.log('nix');")
+        assertTrue(loaderJs.contains("window.top!==window"))
         assertTrue(loaderJs.contains("startsWith(\"/play\")"))
-        assertTrue(loaderJs.contains(SroInputBridge.VIRTUAL_BOT_SCRIPT_PATH))
+        assertTrue(loaderJs.contains("__OPENSRO_MOBILE_BOT_LOADED__"))
+        assertTrue(loaderJs.contains("(0,eval)("))
 
         val nixHeader = """
             // ==UserScript==

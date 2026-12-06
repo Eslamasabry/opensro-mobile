@@ -7,7 +7,12 @@ data class SroKey(
     val domCode: String,
     val vkCode: Int,
     val holdable: Boolean = false,
-)
+    /** NIX ignores untrusted (JS-dispatched) key events, so its hotkeys must go through native dispatch. */
+    val nativeOnly: Boolean = false,
+) {
+    /** Stable identifier used for persisted bindings. */
+    val id: String get() = domCode
+}
 
 /**
  * Key definitions aligned with OpenSRO `apps/client-next/src/engine/foundation/ui/input-options.ts`.
@@ -53,9 +58,9 @@ object SroKeys {
         ESCAPE,
     )
 
-    val BOT_MINIMIZE = SroKey("Bot Min", "F6", "F6", "F6", 117)
-    val BOT_FOLD = SroKey("Bot Fold", "F7", "F7", "F7", 118)
-    val BOT_TOGGLE = SroKey("Bot", "F8", "F8", "F8", 119)
+    val BOT_MINIMIZE = SroKey("Bot Min", "F6", "F6", "F6", 117, nativeOnly = true)
+    val BOT_FOLD = SroKey("Bot Fold", "F7", "F7", "F7", 118, nativeOnly = true)
+    val BOT_TOGGLE = SroKey("Bot Start/Stop", "F8", "F8", "F8", 119, nativeOnly = true)
 
     val BOT_HOTKEYS: List<SroKey> = listOf(
         BOT_MINIMIZE,
@@ -95,4 +100,8 @@ object SroKeys {
 
     val ALL_KEYS: List<SroKey> =
         HOTBAR_SLOTS + HOTBAR_PAGES + COMBAT_ACTIONS + WINDOW_TOGGLES + DPAD + BOT_HOTKEYS
+
+    private val byIdMap: Map<String, SroKey> by lazy { ALL_KEYS.associateBy { it.id } }
+
+    fun byId(id: String): SroKey? = byIdMap[id]
 }

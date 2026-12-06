@@ -16,22 +16,70 @@ enum class OrientationMode(
     AUTO("Auto Rotate"),
 }
 
+/** Only the bundled, reviewed NIX fork is offered; arbitrary remote scripts are not executed. */
 enum class BotScriptMode(
     val displayName: String,
-    val scriptUrl: String,
-    val cacheFileName: String,
 ) {
-    OFF("Off", "", ""),
-    NIX(
-        "NIX Bot",
-        "https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js",
-        "nix.user.js",
-    ),
-    OSB(
-        "OSB Bot",
-        "https://raw.githubusercontent.com/corevider/osb/main/osb.user.js",
-        "osb.user.js",
-    ),
+    OFF("Off"),
+    NIX("NIX Bot"),
+}
+
+/** Physical gamepad buttons that can be bound to a game/bot key. */
+enum class GamepadButton(val label: String, val keyCode: Int) {
+    A("A", 96),
+    B("B", 97),
+    X("X", 99),
+    Y("Y", 100),
+    L1("L1", 102),
+    R1("R1", 103),
+    L2("L2", 104),
+    R2("R2", 105),
+    START("Start", 108),
+    SELECT("Select", 109),
+    DPAD_UP("D-pad ↑", 19),
+    DPAD_DOWN("D-pad ↓", 20),
+    DPAD_LEFT("D-pad ←", 21),
+    DPAD_RIGHT("D-pad →", 22),
+    ;
+
+    companion object {
+        fun fromKeyCode(keyCode: Int): GamepadButton? = entries.firstOrNull { it.keyCode == keyCode }
+    }
+}
+
+object GamepadDefaults {
+    /** Button -> SroKey.id. Mirrors the v1.2 hard-coded layout. */
+    val BINDINGS: Map<GamepadButton, String> = mapOf(
+        GamepadButton.A to "KeyG",
+        GamepadButton.B to "Escape",
+        GamepadButton.X to "Digit1",
+        GamepadButton.Y to "Digit2",
+        GamepadButton.L1 to "Digit3",
+        GamepadButton.R1 to "Digit4",
+        GamepadButton.L2 to "Digit5",
+        GamepadButton.R2 to "F8",
+        GamepadButton.START to "Tab",
+        GamepadButton.SELECT to "KeyI",
+        GamepadButton.DPAD_UP to "ArrowUp",
+        GamepadButton.DPAD_DOWN to "ArrowDown",
+        GamepadButton.DPAD_LEFT to "ArrowLeft",
+        GamepadButton.DPAD_RIGHT to "ArrowRight",
+    )
+
+    fun encode(bindings: Map<GamepadButton, String>): String =
+        bindings.entries.joinToString(";") { "${it.key.name}=${it.value}" }
+
+    fun decode(raw: String?): Map<GamepadButton, String> {
+        if (raw.isNullOrBlank()) return BINDINGS
+        val parsed = raw.split(';').mapNotNull { pair ->
+            val name = pair.substringBefore('=', "")
+            val value = pair.substringAfter('=', "")
+            val button = GamepadButton.entries.firstOrNull { it.name == name }
+            if (button == null) null else button to value
+        }.toMap()
+        // Unknown/new buttons fall back to defaults; an empty value means "unbound".
+        return BINDINGS + parsed
+    }
 }
 
 data class AppSettings(
@@ -46,8 +94,20 @@ data class AppSettings(
     val showSideShortcuts: Boolean = false,
     val overlayOpacity: Float = 0.72f,
     val backSendsEscape: Boolean = true,
+    /** Small status pill at the top edge while the bot runs (off: nothing is drawn over the game). */
+    val showStatusPill: Boolean = false,
+    /** Hide NIX's in-page window and drive the bot from the native panel instead. */
+    val nativeBotPanel: Boolean = true,
+    /** Shrink to picture-in-picture when leaving the app while the bot is running. */
+    val pictureInPicture: Boolean = true,
+    val liveNotification: Boolean = true,
+    val autoRecover: Boolean = true,
+    val controlScale: Float = 1.0f,
+    val gamepadBindings: Map<GamepadButton, String> = GamepadDefaults.BINDINGS,
 ) {
     fun clampedOpacity(): Float = overlayOpacity.coerceIn(0.30f, 1.0f)
+
+    fun clampedScale(): Float = controlScale.coerceIn(0.8f, 1.5f)
 
     fun activeUrl(): String =
         when (serverPreset) {

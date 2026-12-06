@@ -1,14 +1,17 @@
 package com.opensro.mobile
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Rational
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -19,145 +22,222 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.opensro.mobile.input.SroKey
 import com.opensro.mobile.input.SroKeys
 import com.opensro.mobile.model.AppSettings
+import com.opensro.mobile.model.GamepadButton
 import com.opensro.mobile.model.OrientationMode
-import com.opensro.mobile.platform.AndroidBotScriptRepository
 import com.opensro.mobile.platform.AndroidGameWebViewActions
-import com.opensro.mobile.platform.AndroidPlatformContext
 import com.opensro.mobile.platform.AndroidSettingsStore
 import com.opensro.mobile.platform.GameWebViewActions
-import com.opensro.mobile.ui.OpenSroApp
+import com.opensro.mobile.session.BotTelemetry
+import com.opensro.mobile.session.GameSession
+import com.opensro.mobile.ui.BINDING_OPEN_PANEL
+import com.opensro.mobile.ui.GameModel
+import com.opensro.mobile.ui.GameScreen
+import com.opensro.mobile.ui.PanelHost
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
+/**
+ * The game: the official OpenSRO web client in a WebView, with the bundled NIX bot
+ * injected and a native control panel.
+ */
 class RealGameActivity : ComponentActivity() {
-    private var latestSettings: AppSettings = AppSettings()
-    private var webViewController: GameWebViewActions? = null
+    private lateinit var model: GameModel
+    private var controller: GameWebViewActions? = null
     private var backHandler: (() -> Boolean)? = null
-    private var lastBackPressElapsedMs: Long = 0L
+    private var lastBackPressMs = 0L
+    private var inPip by mutableStateOf(false)
+    private var panelToggleRequests by mutableIntStateOf(0)
+    private var lastPipEligible: Boolean? = null
+    private var pendingExportJson: String? = null
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {}
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val exportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            val json = pendingExportJson
+            pendingExportJson = null
+            if (uri == null || json == null) return@registerForActivityResult
+            val ok = runCatching {
+                contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) } != null
+            }.getOrDefault(false)
+            model.notify(if (ok) "NIX settings backed up." else "Couldn't write the backup file.")
+        }
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val text = runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    // Backups are small; refuse anything unreasonable.
+                    val bytes = input.readAtMost(MAX_BACKUP_BYTES + 1)
+                    if (bytes.size > MAX_BACKUP_BYTES) null else String(bytes, Charsets.UTF_8)
+                }
+            }.getOrNull()
+            if (text == null) model.notify("Couldn't read that file.") else model.importProfile(text)
+        }
+
+    private val telemetryListener: (BotTelemetry?) -> Unit = { updatePipParams() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        AndroidPlatformContext.init(applicationContext)
-
-        val settingsStore = AndroidSettingsStore(applicationContext)
-        val botScriptRepository = AndroidBotScriptRepository(applicationContext)
-        latestSettings = settingsStore.load()
-        applyWindowSettings(latestSettings, syncKeepAliveService = true)
         requestNotificationPermissionIfNeeded()
 
-        onBackPressedDispatcher.addCallback(
-            this,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    if (backHandler?.invoke() == true) {
-                        return
-                    }
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastBackPressElapsedMs < EXIT_CONFIRM_WINDOW_MS) {
-                        finish()
-                    } else {
-                        lastBackPressElapsedMs = now
-                        Toast.makeText(
-                            this@RealGameActivity,
-                            "Press back again to exit OpenSRO",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+        model = GameModel(
+            appContext = applicationContext,
+            settingsStore = AndroidSettingsStore(applicationContext),
+            onApplyWindowSettings = { applyWindowSettings(it) },
+        )
+        applyWindowSettings(model.settings)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (backHandler?.invoke() == true) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressMs < EXIT_CONFIRM_WINDOW_MS) {
+                    finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(this@RealGameActivity, "Press back again to leave the game", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+
+        val host = PanelHost(
+            onOpenBatterySettings = ::openBatteryOptimizationSettings,
+            onExportProfile = {
+                model.exportProfile { fileName, json ->
+                    pendingExportJson = json
+                    runCatching { exportLauncher.launch(fileName) }
                 }
             },
+            onImportProfile = { runCatching { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) } },
         )
 
         setContent {
-            OpenSroApp(
-                settingsStore = settingsStore,
-                botScriptRepository = botScriptRepository,
-                onApplyWindowSettings = { updated ->
-                    latestSettings = updated
-                    applyWindowSettings(updated, syncKeepAliveService = true)
-                },
-                onControllerChanged = { controller ->
-                    webViewController = controller
-                },
-                registerBackHandler = { handler ->
-                    backHandler = handler
-                },
-                onOpenBatterySettings = ::openBatteryOptimizationSettings,
+            GameScreen(
+                model = model,
+                host = host,
+                inPictureInPicture = inPip,
+                panelToggleRequests = panelToggleRequests,
+                registerBackHandler = { backHandler = it },
+                onControllerChanged = { controller = it },
             )
         }
+
+        GameSession.addListener(telemetryListener)
     }
 
     override fun onResume() {
         super.onResume()
-        applyWindowSettings(latestSettings, syncKeepAliveService = true)
+        applyWindowSettings(model.settings)
     }
 
     override fun onPause() {
         CookieManager.getInstance().flush()
-        (webViewController as? AndroidGameWebViewActions)?.flushCookies()
+        (controller as? AndroidGameWebViewActions)?.flushCookies()
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (isFinishing) {
-            KeepAliveService.stop(this)
-        }
+        GameSession.removeListener(telemetryListener)
+        if (isFinishing) KeepAliveService.stop(this)
         super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && latestSettings.immersiveMode) {
-            applyWindowSettings(latestSettings, syncKeepAliveService = false)
+        if (hasFocus && model.settings.immersiveMode) applyWindowSettings(model.settings)
+    }
+
+    // ---------------------------------------------------------------- PiP
+
+    private fun pipEligible(): Boolean =
+        model.settings.pictureInPicture && GameSession.telemetry?.running == true &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun pipParams(eligible: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(eligible).setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    /** On Android 12+ PiP is entered automatically (smooth system animation) while the bot runs. */
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val eligible = pipEligible()
+        if (eligible == lastPipEligible) return
+        lastPipEligible = eligible
+        runCatching { setPictureInPictureParams(pipParams(eligible)) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipEligible()) {
+            runCatching { enterPictureInPictureMode(pipParams(true)) }
         }
     }
 
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (isInPictureInPictureMode) model.panelOpen = false
+    }
+
+    // ---------------------------------------------------------------- Gamepad
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val mapped = mapGamepadKey(event)
-        val controller = webViewController
-        if (mapped != null && controller != null) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (event.repeatCount == 0) {
-                    controller.sendKeyState(mapped, down = true)
-                }
-                return true
-            }
-            if (event.action == KeyEvent.ACTION_UP) {
-                controller.sendKeyState(mapped, down = false)
-                return true
-            }
-        }
+        if (handleGamepad(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
-    private fun applyWindowSettings(
-        settings: AppSettings,
-        syncKeepAliveService: Boolean,
-    ) {
-        if (syncKeepAliveService) {
-            if (settings.keepAliveInBackground) {
-                KeepAliveService.start(this)
-            } else {
-                KeepAliveService.stop(this)
-            }
-        }
+    private fun handleGamepad(event: KeyEvent): Boolean {
+        val source = event.source
+        val isGamepad = (source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+        if (!isGamepad) return false
+        val button = GamepadButton.fromKeyCode(event.keyCode) ?: return false
+        val bindingId = model.settings.gamepadBindings[button].orEmpty()
+        // While the panel is open, the D-pad and A navigate it (except the panel toggle itself).
+        if (model.panelOpen && bindingId != BINDING_OPEN_PANEL && event.keyCode in DPAD_AND_CONFIRM) return false
+        if (bindingId.isEmpty()) return false
 
-        val targetOrientation = when (settings.orientationMode) {
+        if (bindingId == BINDING_OPEN_PANEL) {
+            if (event.action == KeyEvent.ACTION_UP) panelToggleRequests++
+            return true
+        }
+        val key = SroKeys.byId(bindingId) ?: return false
+        val c = controller ?: return true
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) c.sendKeyState(key, down = true)
+            KeyEvent.ACTION_UP -> c.sendKeyState(key, down = false)
+        }
+        return true
+    }
+
+    // ---------------------------------------------------------------- Window
+
+    private fun applyWindowSettings(settings: AppSettings) {
+        if (settings.keepAliveInBackground) KeepAliveService.start(this) else KeepAliveService.stop(this)
+
+        val orientation = when (settings.orientationMode) {
             OrientationMode.LANDSCAPE_LOCK -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        if (requestedOrientation != targetOrientation) {
-            requestedOrientation = targetOrientation
-        }
+        if (requestedOrientation != orientation) requestedOrientation = orientation
 
         if (settings.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -166,77 +246,62 @@ class RealGameActivity : ComponentActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val targetCutoutMode =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && settings.immersiveMode) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            if (window.attributes.layoutInDisplayCutoutMode != targetCutoutMode) {
-                window.attributes = window.attributes.apply {
-                    layoutInDisplayCutoutMode = targetCutoutMode
-                }
+            val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && settings.immersiveMode) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (window.attributes.layoutInDisplayCutoutMode != cutout) {
+                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutout }
             }
         }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (settings.immersiveMode) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (settings.immersiveMode) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
+        lastPipEligible = null
+        updatePipParams()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
     private fun openBatteryOptimizationSettings() {
-        val packageUri = Uri.parse("package:$packageName")
-        val batteryListIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
-        runCatching {
-            startActivity(batteryListIntent)
-        }.onFailure {
-            runCatching { startActivity(appDetailsIntent) }
-        }
-    }
-
-    private fun mapGamepadKey(event: KeyEvent): SroKey? {
-        val source = event.source
-        val isGamepad = (source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-        val isDpad = (source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
-        if (!isGamepad && !isDpad) return null
-
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_A -> SroKeys.PICKUP
-            KeyEvent.KEYCODE_BUTTON_B -> SroKeys.ESCAPE
-            KeyEvent.KEYCODE_BUTTON_X -> SroKeys.HOTBAR_SLOTS[0]
-            KeyEvent.KEYCODE_BUTTON_Y -> SroKeys.HOTBAR_SLOTS[1]
-            KeyEvent.KEYCODE_BUTTON_L1 -> SroKeys.HOTBAR_SLOTS[2]
-            KeyEvent.KEYCODE_BUTTON_R1 -> SroKeys.HOTBAR_SLOTS[3]
-            KeyEvent.KEYCODE_BUTTON_START -> SroKeys.BERSERK
-            KeyEvent.KEYCODE_BUTTON_SELECT -> SroKeys.INVENTORY
-            KeyEvent.KEYCODE_DPAD_UP -> SroKeys.ARROW_UP
-            KeyEvent.KEYCODE_DPAD_DOWN -> SroKeys.ARROW_DOWN
-            KeyEvent.KEYCODE_DPAD_LEFT -> SroKeys.ARROW_LEFT
-            KeyEvent.KEYCODE_DPAD_RIGHT -> SroKeys.ARROW_RIGHT
-            else -> null
-        }
+        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            .onFailure { runCatching { startActivity(appDetails) } }
     }
 
     private companion object {
         const val EXIT_CONFIRM_WINDOW_MS = 2000L
+        const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
+        val DPAD_AND_CONFIRM = setOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_BUTTON_A,
+        )
     }
+}
+
+private fun InputStream.readAtMost(limit: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (total < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - total))
+        if (n < 0) break
+        out.write(buf, 0, n)
+        total += n
+    }
+    return out.toByteArray()
 }

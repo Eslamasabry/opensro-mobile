@@ -30,6 +30,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,9 +62,9 @@ import com.opensro.mobile.model.FarmTownOption
 import com.opensro.mobile.model.NearbyMobInfo
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Gold Farm page content (spot finder + nearby monster picker), hosted inside the control panel. */
 @Composable
-fun GoldFarmSheet(
+fun GoldFarmContent(
     status: BotLiveStatus?,
     nearbyMobs: List<NearbyMobInfo>,
     spots: List<FarmSpotInfo>,
@@ -71,9 +74,6 @@ fun GoldFarmSheet(
     sellGear: Boolean,
     limitLevelBand: Boolean,
     feedback: BotActionFeedback?,
-    isRefreshing: Boolean,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
     onTargetLevelChange: (Int) -> Unit,
     onTownSelected: (FarmTownOption) -> Unit,
     onMobFilterDraftChange: (String) -> Unit,
@@ -84,192 +84,83 @@ fun GoldFarmSheet(
     onToggleExcludeMob: (String) -> Unit,
     onFarmHereForMob: (String) -> Unit,
     onClearMobFilter: () -> Unit,
-    onStartBot: () -> Unit,
-    onStopBot: () -> Unit,
-    onGoToTown: () -> Unit,
-    onOpenNixPanel: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val panelInteraction = remember { MutableInteractionSource() }
     var selectedTab by remember { mutableIntStateOf(0) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.58f))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = onDismiss,
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (status != null && !status.inWorld) {
+            Text(
+                text = "Log into a character to find spots and monsters.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = SroColors.TextMuted,
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(12.dp),
-    ) {
-        Surface(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = panelInteraction,
-                    indication = null,
-                    onClick = {},
-                ),
-            shape = RoundedCornerShape(16.dp),
-            color = SroColors.Surface,
-            border = BorderStroke(1.dp, SroColors.GoldDim),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
+        }
+
+        if (feedback != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (feedback.ok) SroColors.GoldPrimary.copy(alpha = 0.14f) else SroColors.Danger.copy(alpha = 0.16f),
+            ) {
+                Text(
+                    text = feedback.message,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Gold Farm & Monsters",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = SroColors.GoldPrimary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        val subtitle = when {
-                            status == null -> "Reading live bot state…"
-                            !status.inWorld -> "Not in world yet — log into a character first"
-                            else -> buildString {
-                                append(status.charName.ifBlank { "Character" })
-                                if (status.level > 0) append(" · Lv.${status.level}")
-                                append(" · Bag ${status.freeBag} free")
-                                append(" · ${status.stateText}")
-                            }
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SroColors.TextMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = onRefresh,
-                            enabled = !isRefreshing,
-                        ) {
-                            Text(
-                                text = if (isRefreshing) "…" else "↻",
-                                color = SroColors.GoldPrimary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text("Close", color = SroColors.IceSecondary)
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = SroColors.SurfaceVariant)
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FarmCompactButton("▶ Start (F8)", onClick = onStartBot, highlight = true)
-                        FarmCompactButton("⏹ Stop", onClick = onStopBot)
-                        FarmCompactButton("🏠 Town Trip", onClick = onGoToTown)
-                        FarmCompactButton("⚙ NIX Panel", onClick = onOpenNixPanel)
-                    }
-
-                    if (feedback != null) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (feedback.ok) {
-                                SroColors.GoldPrimary.copy(alpha = 0.16f)
-                            } else {
-                                SroColors.Danger.copy(alpha = 0.18f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (feedback.ok) SroColors.GoldDim else SroColors.Danger,
-                            ),
-                        ) {
-                            Text(
-                                text = feedback.message,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (feedback.ok) SroColors.TextPrimary else SroColors.Danger,
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            label = { Text("Lower-Level Spots", fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SroColors.GoldPrimary.copy(alpha = 0.24f),
-                                selectedLabelColor = SroColors.GoldPrimary,
-                                labelColor = SroColors.TextMuted,
-                            ),
-                        )
-                        FilterChip(
-                            selected = selectedTab == 1,
-                            onClick = {
-                                selectedTab = 1
-                                onRefresh()
-                            },
-                            label = {
-                                val countLabel = if (nearbyMobs.isNotEmpty()) " (${nearbyMobs.size})" else ""
-                                Text("Nearby Mobs$countLabel", fontSize = 12.sp)
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SroColors.GoldPrimary.copy(alpha = 0.24f),
-                                selectedLabelColor = SroColors.GoldPrimary,
-                                labelColor = SroColors.TextMuted,
-                            ),
-                        )
-                    }
-
-                    if (selectedTab == 0) {
-                        SpotsFarmTab(
-                            status = status,
-                            spots = spots,
-                            targetLevel = targetLevel,
-                            selectedTown = selectedTown,
-                            mobFilterDraft = mobFilterDraft,
-                            sellGear = sellGear,
-                            limitLevelBand = limitLevelBand,
-                            onTargetLevelChange = onTargetLevelChange,
-                            onTownSelected = onTownSelected,
-                            onMobFilterDraftChange = onMobFilterDraftChange,
-                            onSellGearChange = onSellGearChange,
-                            onLimitLevelBandChange = onLimitLevelBandChange,
-                            onWalkAndFarmSpot = onWalkAndFarmSpot,
-                        )
-                    } else {
-                        NearbyMobsTab(
-                            status = status,
-                            nearbyMobs = nearbyMobs,
-                            onToggleIncludeMob = onToggleIncludeMob,
-                            onToggleExcludeMob = onToggleExcludeMob,
-                            onFarmHereForMob = onFarmHereForMob,
-                            onClearMobFilter = onClearMobFilter,
-                        )
-                    }
-                }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (feedback.ok) SroColors.TextPrimary else SroColors.Danger,
+                )
             }
+        }
+
+        val tabs = listOf("Spots", if (nearbyMobs.isNotEmpty()) "Nearby (${nearbyMobs.size})" else "Nearby")
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            tabs.forEachIndexed { index, label ->
+                SegmentedButton(
+                    selected = selectedTab == index,
+                    onClick = {
+                        selectedTab = index
+                        if (index == 1) onRefresh()
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = SroColors.GoldPrimary.copy(alpha = 0.20f),
+                        activeContentColor = SroColors.GoldPrimary,
+                        inactiveContainerColor = Color.Transparent,
+                        inactiveContentColor = SroColors.TextMuted,
+                        activeBorderColor = SroColors.Outline,
+                        inactiveBorderColor = SroColors.Outline,
+                    ),
+                    label = { Text(label, fontSize = 13.sp) },
+                )
+            }
+        }
+
+        if (selectedTab == 0) {
+            SpotsFarmTab(
+                status = status,
+                spots = spots,
+                targetLevel = targetLevel,
+                selectedTown = selectedTown,
+                mobFilterDraft = mobFilterDraft,
+                sellGear = sellGear,
+                limitLevelBand = limitLevelBand,
+                onTargetLevelChange = onTargetLevelChange,
+                onTownSelected = onTownSelected,
+                onMobFilterDraftChange = onMobFilterDraftChange,
+                onSellGearChange = onSellGearChange,
+                onLimitLevelBandChange = onLimitLevelBandChange,
+                onWalkAndFarmSpot = onWalkAndFarmSpot,
+            )
+        } else {
+            NearbyMobsTab(
+                status = status,
+                nearbyMobs = nearbyMobs,
+                onToggleIncludeMob = onToggleIncludeMob,
+                onToggleExcludeMob = onToggleExcludeMob,
+                onFarmHereForMob = onFarmHereForMob,
+                onClearMobFilter = onClearMobFilter,
+            )
         }
     }
 }

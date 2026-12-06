@@ -3,7 +3,6 @@ package com.opensro.mobile.input
 import com.opensro.mobile.model.WebDiagnostics
 
 object SroInputBridge {
-    const val VIRTUAL_BOT_SCRIPT_PATH = "/__opensro_mobile__/bot.user.js"
     const val VIRTUAL_NAVDATA_PREFIX = "/__opensro_mobile__/navdata-lean/"
 
     fun sanitizeNavdataFilename(path: String): String? {
@@ -21,25 +20,49 @@ object SroInputBridge {
         }
     }
 
-    fun documentStartBotLoaderJs(): String =
-        """
-            (function(){
-              try {
-                if (window.top !== window) return;
-                if (!location.pathname || !location.pathname.startsWith("/play")) return;
-                if (window.__OPENSRO_MOBILE_BOT_LOADED__) return;
-                window.__OPENSRO_MOBILE_BOT_LOADED__ = true;
-                var xhr = new XMLHttpRequest();
-                xhr.open("GET", "$VIRTUAL_BOT_SCRIPT_PATH?t=" + Date.now(), false);
-                xhr.send(null);
-                if (xhr.status === 200 && xhr.responseText && xhr.responseText.length > 100) {
-                  (0, eval)(xhr.responseText + "\n//# sourceURL=opensro-bot.user.js");
+    /**
+     * Wraps the bundled userscript so it can be registered directly as a
+     * document-start script. The script body is embedded as a JS string literal
+     * and evaluated in global scope, guarded to the top-level /play page only.
+     * This replaces the old synchronous-XHR loader (slow, deprecated in Chromium).
+     */
+    fun inlineBotInjectionJs(scriptSource: String): String =
+        buildString(scriptSource.length + 512) {
+            append("(function(){try{")
+            append("if(window.top!==window)return;")
+            append("if(!location.pathname||!location.pathname.startsWith(\"/play\"))return;")
+            append("if(window.__OPENSRO_MOBILE_BOT_LOADED__)return;")
+            append("window.__OPENSRO_MOBILE_BOT_LOADED__=true;")
+            append("(0,eval)(")
+            append(jsStringLiteral(scriptSource + "\n//# sourceURL=opensro-bot.user.js"))
+            append(");")
+            append("}catch(e){console.error(\"[OpenSRO-Mobile] Bot load error:\",e);}})();")
+        }
+
+    /** Encodes [value] as a double-quoted JavaScript string literal. */
+    fun jsStringLiteral(value: String): String {
+        val sb = StringBuilder(value.length + value.length / 8 + 2)
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                '\u2028' -> sb.append("\\u2028")
+                '\u2029' -> sb.append("\\u2029")
+                '<' -> sb.append("\\u003c") // never let "</script>" appear literally
+                else -> if (ch < ' ') {
+                    sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    sb.append(ch)
                 }
-              } catch (e) {
-                console.error("[OpenSRO-Mobile] Bot load error:", e);
-              }
-            })();
-        """.trimIndent()
+            }
+        }
+        sb.append('"')
+        return sb.toString()
+    }
 
     fun parseUserscriptVersion(scriptContent: String): String? {
         val lines = scriptContent.lineSequence().take(40)

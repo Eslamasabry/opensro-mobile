@@ -11,3 +11,8 @@ local.properties
 __pycache__/
 *.pyc
 *.apk
+
+# Release signing (never commit)
+keystore.properties
+*.jks
+*.keystore
