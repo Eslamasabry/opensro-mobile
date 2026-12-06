@@ -10796,8 +10796,23 @@ const BuffGear = {
     for (const set of [...sets, home]) { if (offhand && offhand !== set.shield) stash = true; offhand = set.shield; }
     return stash && World.freeBagSlots() < 1 ? 'Buff swaps need one free bag slot to take off your shield.' : '';
   },
+  // Mobile fork: a monster hit us within 5 s (World.attackers, simulation time) or HP is low. Taking the combat
+  // weapon off then is fatal: live, a pack that followed the walk to the spot killed the character 4 s into a swap.
+  underAttack() {
+    const me = World.me?.(), hp = me ? me.hpPct : null;
+    if (hp !== null && hp !== undefined && hp < 60) return 'HP is low';
+    const sim = World.simNow();
+    if (sim === null) return '';
+    for (const [gid, at] of World.attackers) {
+      const e = World.ents.get(gid);
+      if (e && isAttackableMob(e) && sim - at < 5000) return 'monsters are attacking';
+    }
+    return '';
+  },
   begin() {
     if (!Hunt.running || this.blocked()) return false;
+    const danger = this.underAttack();
+    if (danger) { this.waiting = 'Buffs wait: ' + danger + '.'; return false; }
     const queue = [], held = now() < this.swapHold, swap = this.cfg().buffSwap && !held, home = this.home();
     let note = '';
     if (swap) for (const set of this.cfg().buffSets) {
@@ -12221,6 +12236,21 @@ const Controller = {
       // visit owns the character like a town trip does.
       this.guard('Quest', () => Quest.observe());
       if (Quest.trip) { Quest.tick(); this.mode = 'quest'; return; }
+      // Mobile fork: fight back during a walk-back. The walk never attacks, so aggressive monsters on the way follow
+      // and keep hitting (live: two deaths, a train of monsters on arrival). When hit within 3 s by a live monster
+      // nearby, stop walking and hunt: attackers are always eligible targets, and with nothing left in range the
+      // hunt walks back to the spot by itself.
+      if (WalkBack.active && !Travel.active && !Hunt.running && World.inWorld() && !World.isDead()) {
+        const sim = World.simNow(), p = World.pose();
+        if (sim !== null && p) for (const [gid, at] of World.attackers) {
+          const e = World.ents.get(gid);
+          if (!e || !isAttackableMob(e) || sim - at >= 3000 || dist2D(p, e) > 250) continue;
+          Log.info('Attacked on the way (' + (e.name || 'monster') + '): fighting back before walking on.');
+          WalkBack.cancel('', false);
+          Hunt.start();
+          break;
+        }
+      }
       // Mobile fork: a teleport/ferry Travel planned for the hunting spot can stay active after the character reached the
       // spot on foot (seen live: 10 minutes at the spot, Travel "walking to the teleporter", Hunt.tick never ran because
       // the Travel branch below wins every tick). Arrived is arrived: drop the stale Travel and let hunting run.
@@ -23548,7 +23578,7 @@ function boot() {
   Live.begin();
   W.addEventListener('hashchange', () => Live.begin());
   W.SROLean = { version: VERSION, stats: Stats, updates: Updates, diagnostics: Diagnostics, reports: Reports, alchemy: Alchemy, buffGear: BuffGear, world: World, settings: Settings, hunt: Hunt, loot: Loot, speedScroll: SpeedScroll, repairHammer: RepairHammer, resurrect: Resurrect, stall: Stall, quest: Quest, nearby: Nearby,
-    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, goldFarm: GoldFarm, mobile: { toggle: () => { toggleBot(); return botActive(); }, stop: () => { userStop(); return false; }, running: () => botActive(), lastToast: () => UI.lastToast || null, gearReview: () => !!(BuffGear.recovery && !BuffGear.autoRestore || BuffGear.run && !BuffGear.run.auto), gearMessage: () => String(BuffGear.message || ''), restoreGear: () => { BuffGear.restore(); return !!BuffGear.run; }, acceptGear: () => { if (BuffGear.run || World.gp?.inventoryPending) { UI.toast('Wait for the current equipment move to settle.', 'warn'); return false; } BuffGear.recovery = null; BuffGear.setMark(null); BuffGear.message = 'Current gear accepted. Review it before hunting.'; UI.toast('Current gear accepted.', 'info'); return true; }, windowVisible: () => { const h = UI.root?.host; return !!h && !h.hidden && !UI.minimised; }, setWindow: on => { const h = UI.root?.host; if (!h) return false; h.hidden = !on; if (on) UI.minimise(false); UI.fitPanel(); return !h.hidden; } }, stop: stopAll, log: Log };
+    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, goldFarm: GoldFarm, mobile: { toggle: () => { toggleBot(); return botActive(); }, stop: () => { userStop(); return false; }, running: () => botActive(), lastToast: () => UI.lastToast || null, enterWorld: name => { if (!Hook.post || World.inWorld() || !name) return false; Hook.post({ kind: 'session', command: { kind: 'enter-world', character: String(name) } }); Log.info('Entering the game as ' + name + ' (app manager).'); return true; }, gearReview: () => !!(BuffGear.recovery && !BuffGear.autoRestore || BuffGear.run && !BuffGear.run.auto), gearMessage: () => String(BuffGear.message || ''), restoreGear: () => { BuffGear.restore(); return !!BuffGear.run; }, acceptGear: () => { if (BuffGear.run || World.gp?.inventoryPending) { UI.toast('Wait for the current equipment move to settle.', 'warn'); return false; } BuffGear.recovery = null; BuffGear.setMark(null); BuffGear.message = 'Current gear accepted. Review it before hunting.'; UI.toast('Current gear accepted.', 'info'); return true; }, windowVisible: () => { const h = UI.root?.host; return !!h && !h.hidden && !UI.minimised; }, setWindow: on => { const h = UI.root?.host; if (!h) return false; h.hidden = !on; if (on) UI.minimise(false); UI.fitPanel(); return !h.hidden; } }, stop: stopAll, log: Log };
   Log.info('NIX ready. F8 starts/stops; F7 folds; F6 or the × minimises and restores; Shift+F7 hides/shows the window.');
 }
 

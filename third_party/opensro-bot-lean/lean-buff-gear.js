@@ -291,8 +291,23 @@ const BuffGear = {
     for (const set of [...sets, home]) { if (offhand && offhand !== set.shield) stash = true; offhand = set.shield; }
     return stash && World.freeBagSlots() < 1 ? 'Buff swaps need one free bag slot to take off your shield.' : '';
   },
+  // Mobile fork: a monster hit us within 5 s (World.attackers, simulation time) or HP is low. Taking the combat
+  // weapon off then is fatal: live, a pack that followed the walk to the spot killed the character 4 s into a swap.
+  underAttack() {
+    const me = World.me?.(), hp = me ? me.hpPct : null;
+    if (hp !== null && hp !== undefined && hp < 60) return 'HP is low';
+    const sim = World.simNow();
+    if (sim === null) return '';
+    for (const [gid, at] of World.attackers) {
+      const e = World.ents.get(gid);
+      if (e && isAttackableMob(e) && sim - at < 5000) return 'monsters are attacking';
+    }
+    return '';
+  },
   begin() {
     if (!Hunt.running || this.blocked()) return false;
+    const danger = this.underAttack();
+    if (danger) { this.waiting = 'Buffs wait: ' + danger + '.'; return false; }
     const queue = [], held = now() < this.swapHold, swap = this.cfg().buffSwap && !held, home = this.home();
     let note = '';
     if (swap) for (const set of this.cfg().buffSets) {

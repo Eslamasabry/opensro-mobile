@@ -13,8 +13,8 @@ android {
         applicationId = "com.opensro.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.4.4"
+        versionCode = 20
+        versionName = "2.4.6"
     }
 
     // Optional real release key: create keystore.properties (gitignored) at the repo root with

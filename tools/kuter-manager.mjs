@@ -76,11 +76,11 @@ async function cdp(expression) {
 }
 
 const PROBE = `(() => {
-  const L = window.SROLean; if (!L) return { nix: false };
+  const L = window.SROLean; if (!L) return { nix: false, path: location.pathname };
   const W = L.world, gp = W.gp || {}, pr = gp.progression || {}, s = L.goldFarm.status(), ss = (L.stats && L.stats.session) || {};
   let intent = null; try { const r = localStorage.getItem('sroBotLean:v1:run:' + (W.charName || '')); intent = r ? JSON.parse(r) : null; } catch (e) {}
   const me = W.inWorld && W.inWorld() && W.me ? W.me() : null;
-  return { nix: true, inWorld: !!(W.inWorld && W.inWorld()), phase: W.phase, char: W.charName || '', level: pr.level || 0,
+  return { nix: true, path: location.pathname, inWorld: !!(W.inWorld && W.inWorld()), phase: W.phase, char: W.charName || '', level: pr.level || 0,
     gold: String(pr.gold ?? ''), running: !!L.mobile.running(), state: s.stateText, town: s.currentTown, spot: s.spotSummary,
     freeBag: s.freeBag, dead: !!(W.isDead && W.isDead()), hp: me ? me.hpPct : null,
     townTrip: !!(L.town && L.town.trip), walkBack: !!(L.walkBack && L.walkBack.active), travel: !!(L.travel && L.travel.active),
@@ -113,6 +113,15 @@ async function tick() {
 
   let p;
   try { p = await cdp(PROBE); } catch (e) { p = { error: e.message }; }
+  if (!p.nix && p.path && !p.path.startsWith('/play')) {
+    st.offPlaySince ||= now;
+    if (now - st.offPlaySince > 90_000) {
+      await act('(location.href = "https://opensro.online/play", "navigating")', 'return the page to /play');
+      notify('play', 'The game page had left the game (' + p.path + '); I opened the game again.', 10 * 60_000);
+      st.offPlaySince = 0;
+    }
+    return;
+  }
   if (p.noPage || p.error || !p.nix) {
     st.noPageSince ||= now;
     const mins = (now - st.noPageSince) / 60_000;
@@ -128,6 +137,29 @@ async function tick() {
 
   fs.appendFileSync(path.join(DIR, 'metrics.jsonl'), JSON.stringify({ t: now, ...p, warn: undefined }) + '\n');
   fs.writeFileSync(path.join(DIR, 'status.json'), JSON.stringify({ at: ts(), ...p }, null, 1));
+
+  if (p.inWorld && p.char) st.lastChar = p.char;
+  // Page left the game (e.g. landed on /account after an app restart): NIX only runs on /play.
+  if (p.path && !p.path.startsWith('/play')) {
+    st.offPlaySince ||= now;
+    if (now - st.offPlaySince > 90_000) {
+      await act('(location.href = "https://opensro.online/play", "navigating")', 'return the page to /play');
+      notify('play', 'The game page had left the game (' + p.path + '); I opened the game again.', 10 * 60_000);
+      st.offPlaySince = 0;
+    }
+    return;
+  }
+  st.offPlaySince = 0;
+  // At character select with a known character: enter it (NIX's own enter-world command).
+  if (!p.inWorld && p.phase === 'character-select' && st.lastChar) {
+    st.charSelectSince ||= now;
+    if (now - st.charSelectSince > 60_000) {
+      await act(`SROLean.mobile.enterWorld ? SROLean.mobile.enterWorld(${JSON.stringify(st.lastChar)}) : 'no enterWorld'`, 'enter ' + st.lastChar);
+      notify('enter', 'Kuter was waiting at character select; I entered the game.', 10 * 60_000);
+      st.charSelectSince = 0;
+      return;
+    }
+  } else st.charSelectSince = 0;
 
   if (!p.inWorld) {
     st.loggedOutSince ||= now;

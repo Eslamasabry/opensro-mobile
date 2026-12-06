@@ -357,6 +357,21 @@ const Controller = {
       // visit owns the character like a town trip does.
       this.guard('Quest', () => Quest.observe());
       if (Quest.trip) { Quest.tick(); this.mode = 'quest'; return; }
+      // Mobile fork: fight back during a walk-back. The walk never attacks, so aggressive monsters on the way follow
+      // and keep hitting (live: two deaths, a train of monsters on arrival). When hit within 3 s by a live monster
+      // nearby, stop walking and hunt: attackers are always eligible targets, and with nothing left in range the
+      // hunt walks back to the spot by itself.
+      if (WalkBack.active && !Travel.active && !Hunt.running && World.inWorld() && !World.isDead()) {
+        const sim = World.simNow(), p = World.pose();
+        if (sim !== null && p) for (const [gid, at] of World.attackers) {
+          const e = World.ents.get(gid);
+          if (!e || !isAttackableMob(e) || sim - at >= 3000 || dist2D(p, e) > 250) continue;
+          Log.info('Attacked on the way (' + (e.name || 'monster') + '): fighting back before walking on.');
+          WalkBack.cancel('', false);
+          Hunt.start();
+          break;
+        }
+      }
       // Mobile fork: a teleport/ferry Travel planned for the hunting spot can stay active after the character reached the
       // spot on foot (seen live: 10 minutes at the spot, Travel "walking to the teleporter", Hunt.tick never ran because
       // the Travel branch below wins every tick). Arrived is arrived: drop the stale Travel and let hunting run.

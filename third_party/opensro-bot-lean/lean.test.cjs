@@ -9294,6 +9294,34 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
   assert.equal(f.BuffGear.startAfterRestore, false);
 });
+test('mobile fork: no buff swap starts while a monster is attacking', () => {
+  const f = buffGearFixture();
+  f.World.simOffset = 0;
+  const sim = f.World.simNow();
+  f.World.ents.set(77, { gid: 77, kind: 'monster', name: 'Wolf', regionId: 1, x: 110, y: 0, z: 100, appearanceState: [0], attackFlags: 16 });
+  f.World.isAlive = () => true;
+  f.World.attackers.set(77, sim - 1000);
+  assert.equal(f.BuffGear.tick(), false, 'no swap under attack');
+  assert.equal(f.BuffGear.run, null);
+  assert.match(f.BuffGear.waiting, /monsters are attacking/);
+  f.World.attackers.set(77, sim - 9000);
+  assert.equal(f.BuffGear.tick(), true, 'the swap starts once the fight is over');
+});
+test('mobile fork: attacked during a walk-back, the bot fights back instead of walking on', () => {
+  const f = fixture();
+  f.World.simOffset = 0;
+  const sim = f.World.simNow();
+  f.World.ents.set(88, { gid: 88, kind: 'monster', name: 'Scorpion', regionId: 1, x: 105, y: 0, z: 100, appearanceState: [0], attackFlags: 16 });
+  f.World.isAlive = () => true;
+  f.World.attackers.set(88, sim - 500);
+  let started = 0; f.Hunt.start = () => { started++; f.Hunt.running = true; };
+  f.WalkBack.active = { destination: { regionId: 1, x: 3000, y: 0, z: 100 }, resume: true, label: 'the hunting spot' };
+  f.Hunt.running = false;
+  f.Controller.tick();
+  assert.equal(f.WalkBack.active, null, 'walk paused');
+  assert.equal(started, 1, 'hunting takes over to fight the attacker');
+  assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
+});
 test('mobile fork: a stale Travel to the hunting spot is dropped once the character is there, so hunting runs', () => {
   const f = fixture(), center = f.Settings.profile.hunt.center;
   let hunted = 0, travelled = 0;
