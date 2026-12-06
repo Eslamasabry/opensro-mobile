@@ -19,6 +19,7 @@ PROTECTED=(
   lean-buff-gear.js         # mobile: outside weapon moves auto-restore; logs the move
   lean-route-check.js       # keep collision worker warm between walks
   lean-settings.js          # sbotRotation in the default profile
+  lean-walkback.js          # smoother walking: lookahead, straight-line skip, no pause
   build-lean.py             # includes lean-goldfarm.js; inlines lean-mobile.css as MOBILE_CSS
   MOBILE_FORK.md UPSTREAM_REV
 )

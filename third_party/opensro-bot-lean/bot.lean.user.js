@@ -6642,6 +6642,11 @@ const WALK_NAV_MS = 90 * 60000;  // absolute cap for a navdata route
 const WALK_PLAN_MS = 6000;       // wait this long for route data before falling back
 const WALK_NAV_REACH = 60;       // a navdata waypoint is passed within this: it may stand on a rock edge
 const WALK_NAV_SKIPS = 2;        // unreachable navdata waypoints skipped in a row before re-planning
+// Mobile fork: smoother walking. A navdata waypoint only gives the way: pass it from further out and go straight on
+// to the next one (the clipper still plans each move around collision), skip waypoints that only continue the same
+// line, and send the next move at once instead of waiting out the move throttle (live: a stop at each of 110 points).
+const WALK_NAV_LOOKAHEAD = 140;  // an intermediate navdata waypoint is passed within this
+const WALK_NAV_STRAIGHT = Math.cos(25 * Math.PI / 180); // turns gentler than this skip the waypoint
 
 const WalkBack = {
   active: null,
@@ -6833,6 +6838,16 @@ const WalkBack = {
     Log.info('Walk back: this leg is blocked; trying a nearby route.');
     return true;
   },
+  // Mobile fork: true when going from `from` through `mid` to `next` is (nearly) a straight line and `mid` is close,
+  // so `mid` need not be visited on its own.
+  straightOn(from, mid, next) {
+    if (!from || !mid || !next || dist2D(from, mid) > 450) return false;
+    const ax = mid.x - from.x, az = mid.z - from.z, bx = next.x - mid.x, bz = next.z - mid.z;
+    if (from.regionId !== mid.regionId || mid.regionId !== next.regionId) return false;
+    const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    if (!la || !lb) return true;
+    return (ax * bx + az * bz) / (la * lb) >= WALK_NAV_STRAIGHT;
+  },
   tick() {
     const a = this.active;
     if (!a) return;
@@ -6850,8 +6865,13 @@ const WalkBack = {
     if (!Number.isFinite(distance)) return this.cancel('Cannot walk to the saved hunting spot.');
     // Only the last point may use the caller's wider arrival radius; waypoints on the way stay tight.
     const last = a.index >= a.route.length - 1;
-    if (distance <= (last ? a.stop : a.source === 'navdata' ? WALK_NAV_REACH : 12)) {
+    if (distance <= (last ? a.stop : a.source === 'navdata' ? WALK_NAV_LOOKAHEAD : 12)) {
       a.index++; a.skips = 0; a.leg = null; a.legTries = 0; a.progressAt = now(); a.lastPose = { ...pose }; a.travel = null;
+      // Waypoints that only continue the same line are passed too: one long move instead of several short ones.
+      if (a.source === 'navdata') {
+        while (a.index < a.route.length - 1 && this.straightOn(pose, a.route[a.index], a.route[a.index + 1])) a.index++;
+      }
+      a.sentAt = -Infinity; // move on at once
       if (a.index < a.route.length) return;
       this.active = null;
       if (a.onDone) return a.onDone();

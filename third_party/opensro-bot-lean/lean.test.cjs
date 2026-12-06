@@ -9328,6 +9328,12 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });
+test('mobile fork: walk-back passes waypoints that only continue the same line', () => {
+  const f = fixture(), W = f.WalkBack, p = (x, z) => ({ regionId: 1, x, y: 0, z });
+  assert.equal(W.straightOn(p(0, 0), p(100, 0), p(200, 5)), true, 'nearly straight: skip the middle point');
+  assert.equal(W.straightOn(p(0, 0), p(100, 0), p(100, 100)), false, 'a right-angle turn is visited');
+  assert.equal(W.straightOn(p(0, 0), p(900, 0), p(1800, 0)), false, 'a far waypoint is not skipped');
+});
 test('mobile fork: the sBot rotation switch survives a profile reload', () => {
   const f = fixture();
   f.Settings.profile.macro.sbotRotation = true; f.Settings.saveProfile();
