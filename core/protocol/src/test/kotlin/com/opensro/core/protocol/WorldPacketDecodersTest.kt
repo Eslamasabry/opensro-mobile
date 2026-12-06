@@ -1,0 +1,141 @@
+package com.opensro.core.protocol
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class WorldPacketDecodersTest {
+    @Test
+    fun `vitals update decodes HP MP satiety and abnormal levels accurately`() {
+        val payload = BinaryWriter().apply {
+            writeU32(1001L) // gid
+            writeU16(0x0001) // sourceFlags
+            writeU8(0x01 or 0x02 or 0x04 or 0x08) // hp + mp + abnormal + satiety
+            writeU32(4500L) // hp
+            writeU32(1800L) // mp
+            writeU16(900) // satiety
+            writeU32(0x00000040L) // abnormal bit 6 (inside 0x017FCFC0 mask)
+            writeU8(3) // abnormal level byte for bit 6
+        }.toByteArray()
+
+        val vitals = WorldPacketDecoders.decodeVitals(payload)
+        assertEquals(1001L, vitals.gid)
+        assertEquals(4500L, vitals.hp)
+        assertEquals(1800L, vitals.mp)
+        assertEquals(900, vitals.satiety)
+        assertEquals(0x40L, vitals.abnormal)
+    }
+
+    @Test
+    fun `native movement 0xB738 decodes destination and float32 source coordinates`() {
+        val payload = BinaryWriter().apply {
+            writeU32(55L)
+            writeU8(1) // destination mode
+            writeU16(25000) // to region
+            writeI16(950) // to x
+            writeI16(12) // to y
+            writeI16(1340) // to z
+            writeU8(1) // sourced = true
+            writeU16(25000)
+            writeF32(900.5f)
+            writeF32(10.0f)
+            writeF32(1300.25f)
+        }.toByteArray()
+
+        val mv = WorldPacketDecoders.decodeNativeMovement(payload)
+        assertEquals(55L, mv.gid)
+        assertEquals("destination", mv.kind)
+        assertEquals(25000, mv.to?.regionId)
+        assertEquals(950f, mv.to?.x)
+        assertEquals(900.5f, mv.from?.x)
+    }
+
+    @Test
+    fun `object list assembler decodes monster gold drop and teleport gate`() {
+        val registry = WorldReferenceRegistry()
+        registry.installFrom(
+            refObjs = listOf(
+                RefObjDto(refObjId = 1954, kind = "monster", tidWord = 0x100, name = "Mangyang", level = 1, maxHp = 45),
+                RefObjDto(refObjId = 2094, kind = "teleport", name = "Jangan Gate"),
+            ),
+            refItems = listOf(
+                RefItemDto(refObjId = 1, typeFlags = 0x2EC, name = "Gold"),
+            ),
+            refSkills = emptyList(),
+        )
+
+        val monsterBytes = BinaryWriter().apply {
+            writeU32(1954)
+            writeU32(7001) // gid
+            writeU16(25000)
+            writeF32(100f); writeF32(0f); writeF32(200f)
+            writeU16(0) // heading
+            writeU8(0) // not moving
+            writeU8(1) // movementMode
+            writeU8(0); writeU16(0) // padding when stationary
+            writeU8(1); writeU8(0); writeU8(0) // life, motion, status
+            writeF32(15f); writeF32(35f); writeF32(1f)
+            writeU8(0) // 0 spawn skills
+            writeU8(0) // mask (no custom name)
+            writeU8(0x11) // grade: rarity 1 (champion)
+        }.toByteArray()
+
+        val goldBytes = BinaryWriter().apply {
+            writeU32(1) // gold refObjId
+            writeU32(350L) // gold amount
+            writeU32(7002) // gid
+            writeU16(25000)
+            writeF32(105f); writeF32(0f); writeF32(205f)
+            writeU16(0)
+            writeU8(0) // no owner
+            writeU8(0) // tint
+        }.toByteArray()
+
+        val gateBytes = BinaryWriter().apply {
+            writeU32(2094)
+            writeU32(7003)
+            writeU16(25000)
+            writeF32(1254f); writeF32(-32f); writeF32(1374f)
+            writeU16(0)
+        }.toByteArray()
+
+        val assembler = ObjectListAssembler(registry)
+        val startPayload = BinaryWriter().apply {
+            writeU8(1) // spawn mode
+            writeU16(3)
+        }.toByteArray()
+        assembler.start(startPayload)
+        assembler.chunk(monsterBytes)
+        assembler.chunk(goldBytes)
+        assembler.chunk(gateBytes)
+        val (spawns, despawns, warnings) = assembler.finalizeList()
+
+        assertTrue(warnings.isEmpty())
+        assertTrue(despawns.isEmpty())
+        assertEquals(3, spawns.size)
+        assertEquals("monster", spawns[0].kind)
+        assertEquals("Mangyang", spawns[0].name)
+        assertEquals(1, spawns[0].rarity)
+        assertEquals("ground-item", spawns[1].kind)
+        assertEquals(350L, spawns[1].goldAmount)
+        assertEquals("teleport", spawns[2].kind)
+        assertEquals("Jangan Gate", spawns[2].name)
+    }
+
+    @Test
+    fun `points update decodes gold balance and skill points`() {
+        val goldBytes = BinaryWriter().apply {
+            writeU8(1)
+            val balance = 1_234_567L
+            writeU32(balance and 0xFFFFFFFFL)
+            writeU32(balance ushr 32)
+            writeU8(1)
+        }.toByteArray()
+
+        val pts = WorldPacketDecoders.decodePointsUpdate(goldBytes)
+        assertNotNull(pts)
+        assertEquals(1_234_567L, pts.gold)
+        assertTrue(pts.notify)
+    }
+}
