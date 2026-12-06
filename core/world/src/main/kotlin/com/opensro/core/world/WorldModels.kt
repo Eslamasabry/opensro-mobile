@@ -203,6 +203,43 @@ data class SessionDiagnostics(
     val decodeWarnings: Int = 0,
 )
 
+data class CosPetState(
+    val gid: Long,
+    val refObjId: Int,
+    val band: Int,
+    val name: String,
+    val hp: Long,
+    val mp: Long,
+    val satiety: Int,
+    val alive: Boolean,
+    val inventorySlot: Int?,
+) {
+    val isPickupPet: Boolean get() = band == 4
+    val isAttackPet: Boolean get() = band == 3
+}
+
+data class ShopOfferEntry(
+    val tab: Int,
+    val slot: Int,
+    val refObjId: Int,
+    val name: String,
+    val price: Long,
+    val maxStack: Int,
+)
+
+data class OpenShopState(
+    val npcGid: Long,
+    val npcName: String,
+    val offers: List<ShopOfferEntry>,
+)
+
+data class StorageRoomState(
+    val capacity: Int,
+    val occupiedSlots: Set<Int>,
+) {
+    fun firstFreeSlot(): Int? = (0 until capacity).firstOrNull { !occupiedSlots.contains(it) }
+}
+
 data class WorldState(
     val phase: TransportPhase = TransportPhase.DISCONNECTED,
     val phaseDetail: String = "Idle",
@@ -212,6 +249,12 @@ data class WorldState(
     val inventoryCapacity: Int = 45,
     val equipmentCount: Int = 13,
     val skills: List<LearnedSkillEntry> = emptyList(),
+    val cosPets: Map<Long, CosPetState> = emptyMap(),
+    val openShop: OpenShopState? = null,
+    val storage: StorageRoomState? = null,
+    val confirmedTargetGid: Long? = null,
+    val skillCooldownsUntilMs: Map<Int, Long> = emptyMap(),
+    val potionCooldownsUntilMs: Map<Int, Long> = emptyMap(),
     val chat: List<ChatEntry> = emptyList(),
     val logs: List<LogEntry> = emptyList(),
     val diagnostics: SessionDiagnostics = SessionDiagnostics(),
@@ -225,4 +268,9 @@ data class WorldState(
             val totalBagSlots = (inventoryCapacity - equipmentCount).coerceAtLeast(0)
             return (totalBagSlots - occupiedBagSlots).coerceAtLeast(0)
         }
+
+    fun firstFreeBagSlot(): Int? {
+        val used = inventory.map { it.slot }.toHashSet()
+        return (equipmentCount until inventoryCapacity).firstOrNull { !used.contains(it) }
+    }
 }

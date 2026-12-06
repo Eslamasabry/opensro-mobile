@@ -1,7 +1,9 @@
 package com.opensro.core.world
 
 import com.opensro.core.protocol.DecodedEntity
+import com.opensro.core.protocol.DecodedInventoryItem
 import com.opensro.core.protocol.DecodedVitals
+import com.opensro.core.protocol.ItemTypeMasks
 import com.opensro.core.protocol.ProtocolEvent
 import com.opensro.core.protocol.TransportPhase
 import com.opensro.core.protocol.WorldPoint
@@ -28,6 +30,19 @@ class WorldStateStore {
 
     fun selectTarget(gid: Long?) {
         _state.update { it.copy(local = it.local.copy(selectedTargetGid = gid)) }
+    }
+
+    fun markSkillCast(skillId: Int, cooldownMs: Int, nowMs: Long) {
+        if (cooldownMs <= 0) return
+        _state.update { cur ->
+            cur.copy(skillCooldownsUntilMs = cur.skillCooldownsUntilMs + (skillId to (nowMs + cooldownMs)))
+        }
+    }
+
+    fun markPotionUsed(category: Int, durationMs: Long, nowMs: Long) {
+        _state.update { cur ->
+            cur.copy(potionCooldownsUntilMs = cur.potionCooldownsUntilMs + (category to (nowMs + durationMs)))
+        }
     }
 
     fun appendLog(level: String, message: String, nowMs: Long = System.currentTimeMillis()) {
@@ -154,6 +169,9 @@ class WorldStateStore {
                 val baseEntities = if (event.keepPlayer) emptyMap<Long, WorldEntity>() else emptyMap()
                 cur.copy(
                     entities = baseEntities,
+                    openShop = null,
+                    storage = null,
+                    confirmedTargetGid = null,
                     local = cur.local.copy(selectedTargetGid = null, motion = null),
                 )
             }
@@ -169,15 +187,24 @@ class WorldStateStore {
                     next[mapped.gid] = mapped
                 }
                 val selected = cur.local.selectedTargetGid?.takeIf { next.containsKey(it) }
+                val confirmed = cur.confirmedTargetGid?.takeIf { next.containsKey(it) }
                 cur.copy(
                     entities = next,
+                    confirmedTargetGid = confirmed,
                     local = cur.local.copy(selectedTargetGid = selected),
                 )
             }
             is ProtocolEvent.EntityDespawned -> {
                 val next = cur.entities - event.gid
                 val selected = if (cur.local.selectedTargetGid == event.gid) null else cur.local.selectedTargetGid
-                cur.copy(entities = next, local = cur.local.copy(selectedTargetGid = selected))
+                val confirmed = if (cur.confirmedTargetGid == event.gid) null else cur.confirmedTargetGid
+                val nextPets = cur.cosPets - event.gid
+                cur.copy(
+                    entities = next,
+                    cosPets = nextPets,
+                    confirmedTargetGid = confirmed,
+                    local = cur.local.copy(selectedTargetGid = selected),
+                )
             }
             is ProtocolEvent.VitalsChanged -> applyVitals(cur, event.vitals)
             is ProtocolEvent.StateRefreshed -> applyStateRefresh(cur, event.gid, event.channel, event.value, nowMs)
@@ -221,7 +248,140 @@ class WorldStateStore {
                 val entry = ChatEntry(nowMs, event.channel, resolvedSender, event.text)
                 cur.copy(chat = (cur.chat + entry).takeLast(MAX_CHAT))
             }
-            is ProtocolEvent.CosRecordCreated -> cur
+            is ProtocolEvent.CosRecordCreated -> {
+                val pet = CosPetState(
+                    gid = event.gid,
+                    refObjId = event.refObjId,
+                    band = event.band,
+                    name = event.name,
+                    hp = event.hp,
+                    mp = event.mp,
+                    satiety = event.satiety,
+                    alive = !event.dead,
+                    inventorySlot = event.inventorySlot,
+                )
+                cur.copy(cosPets = cur.cosPets + (pet.gid to pet))
+            }
+            is ProtocolEvent.ItemUseAnswered -> {
+                if (!event.ok || event.slot < 0) {
+                    cur
+                } else {
+                    val updatedInv = if (event.remainingQuantity <= 0) {
+                        cur.inventory.filterNot { it.slot == event.slot }
+                    } else {
+                        cur.inventory.map { row ->
+                            if (row.slot == event.slot) row.copy(quantity = event.remainingQuantity) else row
+                        }
+                    }
+                    val cat = potionCategoryFor(event.typeFlags)
+                    val nextCooldowns = if (cat != null) {
+                        val dur = if (cat == 4) 2000L else 1200L
+                        cur.potionCooldownsUntilMs + (cat to (nowMs + dur))
+                    } else {
+                        cur.potionCooldownsUntilMs
+                    }
+                    cur.copy(inventory = updatedInv, potionCooldownsUntilMs = nextCooldowns)
+                }
+            }
+            is ProtocolEvent.InventorySlotUpdated -> {
+                val filtered = cur.inventory.filterNot { it.slot == event.slot }
+                val updated = event.item
+                val nextInv = if (updated != null) {
+                    (filtered + mapInventoryEntry(updated)).sortedBy { it.slot }
+                } else {
+                    filtered
+                }
+                cur.copy(inventory = nextInv)
+            }
+            is ProtocolEvent.InventoryItemSold -> {
+                val nextInv = cur.inventory.mapNotNull { row ->
+                    if (row.slot != event.bagSlot) row
+                    else if (event.quantity >= row.quantity) null
+                    else row.copy(quantity = row.quantity - event.quantity)
+                }
+                cur.copy(inventory = nextInv)
+            }
+            is ProtocolEvent.InventorySlotsMoved -> {
+                val bySlot = cur.inventory.associateBy { it.slot }.toMutableMap()
+                val src = bySlot.remove(event.srcSlot)
+                val dst = bySlot.remove(event.dstSlot)
+                if (src != null) {
+                    if (dst != null && dst.refObjId == src.refObjId && ItemTypeMasks.isPotionClass(src.typeFlags)) {
+                        bySlot[event.dstSlot] = dst.copy(quantity = dst.quantity + event.quantity)
+                        val left = src.quantity - event.quantity
+                        if (left > 0) bySlot[event.srcSlot] = src.copy(quantity = left)
+                    } else {
+                        bySlot[event.dstSlot] = src.copy(slot = event.dstSlot)
+                        if (dst != null) bySlot[event.srcSlot] = dst.copy(slot = event.srcSlot)
+                    }
+                }
+                cur.copy(inventory = bySlot.values.sortedBy { it.slot })
+            }
+            is ProtocolEvent.StorageDeposited -> {
+                val nextInv = cur.inventory.filterNot { it.slot == event.bagSlot }
+                val nextStorage = cur.storage?.let {
+                    it.copy(occupiedSlots = it.occupiedSlots + event.storageSlot)
+                }
+                cur.copy(inventory = nextInv, storage = nextStorage)
+            }
+            is ProtocolEvent.DurabilityUpdated -> {
+                val nextInv = cur.inventory.map { row ->
+                    if (row.slot == event.slot) row.copy(durability = event.durability.toLong()) else row
+                }
+                cur.copy(inventory = nextInv)
+            }
+            is ProtocolEvent.AmmoUpdated -> {
+                val nextInv = cur.inventory.mapNotNull { row ->
+                    if (row.slot != 7) row else if (event.quantity <= 0) null else row.copy(quantity = event.quantity)
+                }
+                cur.copy(inventory = nextInv)
+            }
+            is ProtocolEvent.TargetSelected -> {
+                if (!event.ok) cur
+                else {
+                    val updatedHp = event.hp
+                    val updatedEntities = if (updatedHp != null) {
+                        val existing = cur.entities[event.gid]
+                        if (existing != null) cur.entities + (event.gid to existing.copy(hp = updatedHp)) else cur.entities
+                    } else {
+                        cur.entities
+                    }
+                    cur.copy(
+                        entities = updatedEntities,
+                        confirmedTargetGid = event.gid,
+                        local = cur.local.copy(selectedTargetGid = event.gid),
+                    )
+                }
+            }
+            is ProtocolEvent.SkillCastAnswered -> {
+                val castSkillId = event.skillId
+                if (event.ok && castSkillId != null && event.casterGid == cur.local.gid) {
+                    val meta = cur.skills.firstOrNull { it.id == castSkillId }
+                    if (meta != null && meta.cooldownMs > 0) {
+                        cur.copy(skillCooldownsUntilMs = cur.skillCooldownsUntilMs + (meta.id to (nowMs + meta.cooldownMs)))
+                    } else cur
+                } else cur
+            }
+            is ProtocolEvent.ShopCatalogLoaded -> {
+                val shop = OpenShopState(
+                    npcGid = event.npcGid,
+                    npcName = event.npcName,
+                    offers = event.offers.map {
+                        ShopOfferEntry(it.tab, it.slot, it.refObjId, it.name, it.price, it.maxStack)
+                    },
+                )
+                cur.copy(openShop = shop)
+            }
+            is ProtocolEvent.ShopItemsDelivered -> {
+                val bySlot = cur.inventory.associateBy { it.slot }.toMutableMap()
+                for (item in event.items) {
+                    bySlot[item.slot] = mapInventoryEntry(item)
+                }
+                cur.copy(inventory = bySlot.values.sortedBy { it.slot })
+            }
+            is ProtocolEvent.StorageLoaded -> cur.copy(
+                storage = StorageRoomState(capacity = event.capacity, occupiedSlots = event.occupiedSlots),
+            )
             is ProtocolEvent.PingMeasured -> cur.copy(
                 diagnostics = cur.diagnostics.copy(lastPingMs = event.rttMs),
             )
@@ -241,6 +401,28 @@ class WorldStateStore {
                 logs = (cur.logs + LogEntry(nowMs, "NET", "Disconnected: ${event.reason}")).takeLast(MAX_LOGS),
             )
         }
+    }
+
+    private fun mapInventoryEntry(it: DecodedInventoryItem): InventoryEntry = InventoryEntry(
+        slot = it.slot,
+        refObjId = it.refObjId,
+        typeFlags = it.typeFlags,
+        name = it.name,
+        codename = it.codename,
+        quantity = it.quantity,
+        plus = it.plus,
+        durability = it.durability,
+        summonState = it.summonState,
+        summonName = it.summonName,
+    )
+
+    private fun potionCategoryFor(typeFlags: Int): Int? = when (ItemTypeMasks.masked(typeFlags)) {
+        ItemTypeMasks.HP_POTION -> 1
+        ItemTypeMasks.MP_POTION -> 2
+        ItemTypeMasks.VIGOR_POTION -> 3
+        ItemTypeMasks.PURIFICATION_PILL, ItemTypeMasks.UNIVERSAL_PILL -> 4
+        ItemTypeMasks.PET_HP_POTION, ItemTypeMasks.PET_VIGOR, ItemTypeMasks.PET_CURE -> 5
+        else -> null
     }
 
     private fun mapDecodedEntity(raw: DecodedEntity, nowMs: Long): WorldEntity {
