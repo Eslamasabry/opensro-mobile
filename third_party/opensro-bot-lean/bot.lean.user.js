@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.304
+// @version      1.2.307
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.304';
+const VERSION = '1.2.307';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -227,7 +227,7 @@ const Store = {
   },
 };
 
-const DISCORD_URL = 'https://discord.gg/Y5H5ZyfQ7u';
+const DISCORD_URL = 'https://discord.gg/C8TgkychSc';
 const NOTES_URL = 'https://nixxane.github.io/opensro-bot-lean-site/#patch-notes';
 const CLASS_KEYS = ['normal', 'champion', 'giant', 'party', 'elite', 'unique'];
 const DEFAULT_PROFILE = {
@@ -780,11 +780,8 @@ function onSimulationMessage(event) {
     const isSnapshot = d.kind === 'snapshot'
       || (d.kind === undefined && d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32);
     if (isSnapshot) {
-      // Mobile fork: current clients post { kind: 'snapshot', snapshot: { timeMs, ... }, clock } instead of the old
-      // 32-byte buffer. Without this the simulation clock stays unknown (World.simNow() === null), so a cast with no
-      // results never expires, World.isCasting() stays true, and buff-gear swaps hang until their timeout.
-      if (d.snapshot && Number.isFinite(d.snapshot.timeMs)) World.onSimTime(d.snapshot.timeMs);
-      else World.onSnapshot(d.buffer);
+      // The game's current worker sends the header as d.snapshot (an object), older ones as d.buffer.
+      World.onSnapshot(d.snapshot && typeof d.snapshot === 'object' ? d.snapshot : d.buffer);
     } else if (d.kind === 'world' && d.batch) {
       World.applyBatch(d.batch);
     } else if (d.kind === 'session' && d.state) {
@@ -864,15 +861,17 @@ const World = {
 
   // ---- clock ----
 
-  onSnapshot(buffer) {
-    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) return;
-    const clock = new DataView(buffer).getFloat64(8, true);
+  // The game sent the snapshot header as a 32-byte buffer (clock at bytes 8-15) until its December 2026
+  // update; it now sends the same fields as an object ({ sequence, timeMs, publishedAtMs, ... }).
+  onSnapshot(snapshot) {
+    let clock;
+    if (snapshot instanceof ArrayBuffer) {
+      if (snapshot.byteLength < 16) return;
+      clock = new DataView(snapshot).getFloat64(8, true);
+    } else if (snapshot && typeof snapshot === 'object' && typeof snapshot.timeMs === 'number') {
+      clock = snapshot.timeMs;
+    } else return;
     if (Number.isFinite(clock)) this.simOffset = clock - now();
-  },
-
-  // Mobile fork: the simulation time from the current clients' structured snapshot (see core-hook.js).
-  onSimTime(timeMs) {
-    if (Number.isFinite(timeMs)) this.simOffset = timeMs - now();
   },
 
   simNow() {
@@ -18825,7 +18824,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.304", "title": "European armour types in the item filter", "items": ["The Items page Type filter now has Robe, Light Armor and Heavy Armor for European gear. Before, European armour was only found under the Chinese names Garment, Protector and Armor."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.303", "title": "Appearance studio opens again", "items": ["The Appearance studio stopped at \"Items.slotName is not a function\" and showed no outfits. It now lists equipment, avatars and pets again."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.302", "title": "Icons are back after the game update", "items": ["The game now publishes many of its images as .texture files instead of .png. The bot only looked for .png, so the floating bot icon showed just \"nb\" and skill, item and map icons could go blank. The bot now reads the .texture when the .png is gone.", "Map tiles for the Jangan dungeon load the same way."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.301", "title": "Coordinates and lure work in caves", "items": ["Map tab: \"Get position\", \"Copy\", \"Set spot\" and \"Set actual position\" now work inside dungeons too. There X / Y are the dungeon's own, as the game's minimap shows them, and a spot is saved on the floor you are on. Before, they said \"coordinates unavailable\".", "Lure now walks in caves. Before, it waited forever for outdoor collision data, so a lure character stood still in the Jangan dungeon or Donwhang Cave. Walking back to the hunting spot inside a cave works the same way now.", "In a cave the bot walks straight to each point and the game handles the walls, like a click. A pull point on another tomb floor is not walked to."], "note": "Tested in simulation, not yet on a live character in a cave. Pull points between walls may need to be placed with a clear line from the hunting spot."}, {"version": "1.2.300", "title": "Map for the Jangan dungeon", "items": ["The Map tab now draws the Jangan dungeon (Qin-Shi Tomb), all six floors, with the game's own tomb map art. It follows you from floor to floor.", "Donwhang Cave is drawn too, on whichever of its four floors you are on.", "Monsters, players, party members, NPCs, pets and your hunting area show on the dungeon map as they do outdoors. Only things on your floor are drawn.", "Click the dungeon map to mark a point and make it the hunting spot, as outdoors.", "Other dungeons have no map art yet; there the tab shows your position and what is around you on a plain background instead of \"no map\"."], "note": "Tested in simulation, and the tomb's map tiles were checked against the live game's files. Not yet tried on a live character inside the tomb."}, {"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.307", "title": "Full backups name the character", "items": ["**Export full backup** names the file after the character (nixxane-bot-settings-<name>.json), so backups of several characters no longer overwrite each other.", "A backup taken in the lobby, before a character is in the game, holds the settings from before login, not the character's own: the export now says so. It also warns when the character has no hunting spot saved yet, since a backup loaded elsewhere (another browser, NIX Cloud) needs it."]}, {"version": "1.2.306", "title": "New Discord invite", "items": ["The Discord button at the top of the panel opened an invite that no longer works. It now opens the new one: https://discord.gg/C8TgkychSc"]}, {"version": "1.2.305", "title": "Skills and attacks at full speed again", "items": ["Since the game update in early December the bot no longer knew the game's clock, so every skill looked ready all the time. It kept pressing the first skill of the rotation, the game refused it, and the bot paused that skill; normal attacks between skills stopped too. Characters attacked slowly and used only one skill.", "The bot now reads the clock the way the game sends it now, so it uses the whole rotation again and waits only for real cooldowns."], "note": "Checked against the game's current code and tested in simulation, not yet in a live game."}, {"version": "1.2.304", "title": "European armour types in the item filter", "items": ["The Items page Type filter now has Robe, Light Armor and Heavy Armor for European gear. Before, European armour was only found under the Chinese names Garment, Protector and Armor."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.303", "title": "Appearance studio opens again", "items": ["The Appearance studio stopped at \"Items.slotName is not a function\" and showed no outfits. It now lists equipment, avatars and pets again."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.302", "title": "Icons are back after the game update", "items": ["The game now publishes many of its images as .texture files instead of .png. The bot only looked for .png, so the floating bot icon showed just \"nb\" and skill, item and map icons could go blank. The bot now reads the .texture when the .png is gone.", "Map tiles for the Jangan dungeon load the same way."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.301", "title": "Coordinates and lure work in caves", "items": ["Map tab: \"Get position\", \"Copy\", \"Set spot\" and \"Set actual position\" now work inside dungeons too. There X / Y are the dungeon's own, as the game's minimap shows them, and a spot is saved on the floor you are on. Before, they said \"coordinates unavailable\".", "Lure now walks in caves. Before, it waited forever for outdoor collision data, so a lure character stood still in the Jangan dungeon or Donwhang Cave. Walking back to the hunting spot inside a cave works the same way now.", "In a cave the bot walks straight to each point and the game handles the walls, like a click. A pull point on another tomb floor is not walked to."], "note": "Tested in simulation, not yet on a live character in a cave. Pull points between walls may need to be placed with a clear line from the hunting spot."}, {"version": "1.2.300", "title": "Map for the Jangan dungeon", "items": ["The Map tab now draws the Jangan dungeon (Qin-Shi Tomb), all six floors, with the game's own tomb map art. It follows you from floor to floor.", "Donwhang Cave is drawn too, on whichever of its four floors you are on.", "Monsters, players, party members, NPCs, pets and your hunting area show on the dungeon map as they do outdoors. Only things on your floor are drawn.", "Click the dungeon map to mark a point and make it the hunting spot, as outdoors.", "Other dungeons have no map art yet; there the tab shows your position and what is around you on a plain background instead of \"no map\"."], "note": "Tested in simulation, and the tomb's map tiles were checked against the live game's files. Not yet tried on a live character inside the tomb."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -21303,9 +21302,16 @@ const UI = {
     this.update();
     this.pane.scrollTop = scroll;
   },
+  // The backup is the profile in use: a character's own once it is in the world, before that the shared default one
+  // (no hunting spot of anyone's). The file is named after the character, and a backup without a spot says so, since
+  // the spot is what a backup loaded elsewhere (another browser, NIX Cloud) needs most.
   exportBackup() {
+    const who = Settings.profileKey.startsWith('profile:') && Settings.profileKey !== 'profile:default' ? Settings.profileKey.slice(8) : '';
     const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'sro-bot-lean', version: VERSION, profile: Settings.profile }, null, 2)], { type: 'application/json' }));
-    const link = el('a'); link.href = url; link.download = 'nixxane-bot-settings.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const file = who ? 'nixxane-bot-settings-' + who.replace(/[^\w.-]+/g, '_') + '.json' : 'nixxane-bot-settings.json';
+    const link = el('a'); link.href = url; link.download = file; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!who) this.toast('Exported the settings from before login, not a character\'s: log the character in first to export its own settings and hunting spot.', 'warn');
+    else if (!Settings.profile.hunt.center) this.toast('Exported without a hunting spot: ' + who + ' has none saved yet. Set one on the map (or start the bot at the spot), then export again.', 'warn');
   },
   // The classic window's menu bar: shortcuts to things that already exist elsewhere in the panel.
   makeMenubar() {

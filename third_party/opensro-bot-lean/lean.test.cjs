@@ -9388,13 +9388,13 @@ test('mobile fork: Gold Farm go-to-town starts a real town trip', () => {
   assert.equal(r.ok, true);
   assert.equal(f.GoldFarm.goToTown().message, 'A town trip is already under way.');
 });
-test('mobile fork: the simulation clock from the structured snapshot lets a result-less cast expire', () => {
+test('the simulation clock from the structured snapshot lets a result-less cast expire', () => {
   const f = buffGearFixture(), me = f.World.localGid();
   f.World.simOffset = null; // what the current client looked like before the fix: no 32-byte snapshot buffer
   f.World.gp.casts = [{ caster: me, skill: 10234, results: [], receivedAtMs: 63088 }];
   assert.equal(f.World.simNow(), null);
   assert.equal(f.World.isCasting(), true, 'without a clock the cast never expires');
-  f.World.onSimTime(63088 + 7000);
+  f.World.onSnapshot({ sequence: 1, timeMs: 63088 + 7000, publishedAtMs: 0 }); // upstream 1.2.305's clock fix
   assert.notEqual(f.World.simNow(), null);
   assert.equal(f.World.isCasting(), false, 'with the clock it expires after 6 s');
 });
