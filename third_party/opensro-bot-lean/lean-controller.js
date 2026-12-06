@@ -369,6 +369,7 @@ const Controller = {
           Log.info('Attacked on the way (' + (e.name || 'monster') + '): fighting back before walking on.');
           WalkBack.cancel('', false);
           Hunt.start();
+          Hunt.defending = true; // buffs wait until the hunting spot (BuffGear.begin)
           break;
         }
       }

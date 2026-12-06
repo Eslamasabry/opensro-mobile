@@ -308,6 +308,12 @@ const BuffGear = {
     if (!Hunt.running || this.blocked()) return false;
     const danger = this.underAttack();
     if (danger) { this.waiting = 'Buffs wait: ' + danger + '.'; return false; }
+    // Mobile fork: a fight on the way to the spot is defence only: no weapon swaps and buffs on the road.
+    if (Hunt.defending) {
+      const c = Hunt.cfg().center, p = World.pose();
+      if (c && p && dist2D(p, c) > Hunt.cfg().radius) { this.waiting = 'Buffs wait until the hunting spot.'; return false; }
+      Hunt.defending = false;
+    }
     const queue = [], held = now() < this.swapHold, swap = this.cfg().buffSwap && !held, home = this.home();
     let note = '';
     if (swap) for (const set of this.cfg().buffSets) {

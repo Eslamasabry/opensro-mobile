@@ -9322,6 +9322,17 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });
+test('mobile fork: a fight on the way does not start buff swaps until the hunting spot', () => {
+  const f = buffGearFixture();
+  f.World.simOffset = 0;
+  f.Hunt.defending = true;
+  f.Settings.profile.hunt.center = { regionId: 1, x: 9000, y: 0, z: 100 }; // far away: still on the road
+  assert.equal(f.BuffGear.tick(), false, 'no swap on the road');
+  assert.match(f.BuffGear.waiting, /until the hunting spot/);
+  f.Settings.profile.hunt.center = { regionId: 1, x: 100, y: 0, z: 100 }; // arrived
+  assert.equal(f.BuffGear.tick(), true, 'buffs at the spot');
+  assert.equal(f.Hunt.defending, false);
+});
 test('mobile fork: a stale Travel to the hunting spot is dropped once the character is there, so hunting runs', () => {
   const f = fixture(), center = f.Settings.profile.hunt.center;
   let hunted = 0, travelled = 0;
