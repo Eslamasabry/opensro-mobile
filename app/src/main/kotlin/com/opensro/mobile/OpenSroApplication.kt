@@ -1,15 +1,12 @@
 package com.opensro.mobile
 
 import android.app.Application
-import com.opensro.mobile.session.SessionController
+import com.opensro.mobile.platform.AndroidPlatformContext
 
 class OpenSroApplication : Application() {
-    lateinit var sessionController: SessionController
-        private set
-
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
-        sessionController = SessionController(this)
+        AndroidPlatformContext.init(this)
     }
 }

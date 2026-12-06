@@ -15,10 +15,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(
-    ":core:protocol",
-    ":core:world",
-    ":core:nav",
-    ":core:bot",
-    ":app"
-)
+include(":app")
