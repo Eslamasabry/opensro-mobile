@@ -15,4 +15,10 @@ dependencyResolutionManagement {
     }
 }
 
-include(":shared", ":androidApp")
+include(
+    ":core:protocol",
+    ":core:world",
+    ":core:nav",
+    ":core:bot",
+    ":app"
+)
