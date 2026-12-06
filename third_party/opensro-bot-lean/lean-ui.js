@@ -151,7 +151,15 @@ const UI = {
       const valid = clamp(Math.round(value / step) * step, min, max);
       input.value = valid; set(valid); Settings.saveProfile();
     });
-    return this.field(title, input);
+    const label = this.field(title, input);
+    if (this.mobile) {
+      // Mobile fork: - / + beside the box, so most changes need no keyboard.
+      const bump = dir => { input.value = String((Number(input.value) || 0) + dir * step); input.dispatchEvent(new Event('change')); };
+      const wrap = el('span', null, 'stepper'), minus = this.button('−', () => bump(-1)), plus = this.button('+', () => bump(1));
+      minus.setAttribute('aria-label', 'Less: ' + title); plus.setAttribute('aria-label', 'More: ' + title);
+      input.replaceWith(wrap); wrap.append(minus, input, plus);
+    }
+    return label;
   },
   // Gold amounts: shown with dots between thousands (100.000.000). Typing takes dots, commas or spaces as separators, and
   // the short forms players use: 500k, 20m (or 20kk), 1.5b.
@@ -200,10 +208,13 @@ const UI = {
   },
   mount() {
     const host = el('div'); host.id = 'sro-bot-lean';
+    // Mobile fork: inside the OpenSRO Mobile app the window is a touch-sized sheet (lean-mobile.css).
+    this.mobile = W.__OPENSRO_MOBILE_BOT_LOADED__ === true;
+    host.classList.toggle('mobile', this.mobile);
     document.documentElement.append(host);
     this.root = host.attachShadow({ mode: 'open' });
     const style = el('style');
-    style.textContent = ':host{' + Object.entries(LEAN_SKIN).map(([key, data]) => `--s-${key}:url("${data}");`).join('') + '}\n' + LEAN_CSS + '\n:host([hidden]){display:none!important}';
+    style.textContent = ':host{' + Object.entries(LEAN_SKIN).map(([key, data]) => `--s-${key}:url("${data}");`).join('') + '}\n' + LEAN_CSS + (this.mobile ? '\n' + MOBILE_CSS : '') + '\n:host([hidden]){display:none!important}';
     const panel = el('section', null, 'panel'), header = el('header');
     const fold = this.button('×', () => this.minimise(true));
     fold.className = 'fold'; fold.setAttribute('aria-label', 'Minimise bot window'); fold.title = 'Minimise · F6 (the bot keeps running)';
@@ -243,7 +254,7 @@ const UI = {
     this.panel = panel;
     this.tip = el('div', null, 'skill-tip'); this.tip.hidden = true; this.root.append(this.tip);
     // The panel's spot is remembered across reloads (global, like the minimised icon's).
-    this.dragBy(header, host, () => { if (host.style.left) this.uiPrefs({ panel: { x: host.offsetLeft, y: host.offsetTop } }); this.fitPanel(); });
+    if (!this.mobile) this.dragBy(header, host, () => { if (host.style.left) this.uiPrefs({ panel: { x: host.offsetLeft, y: host.offsetTop } }); this.fitPanel(); });
     W.addEventListener('resize', () => { this.fitPanel(); this.applyClassic(); this.fitWindow(this.reportBox); this.fitWindow(this.notesBox); this.fitWindow(this.sessionBox); this.fitWindow(this.activityExportBox); if (this.minimised) this.placeOrb(host.offsetLeft, host.offsetTop); else if (host.style.left) this.fitWindow(host); });
     this.setWide(!!this.uiPrefs().wide && !this.uiPrefs().classic, false); this.applyClassic();
     this.draw(); this.update();
@@ -291,6 +302,7 @@ const UI = {
   // Wide window: status strip on top, page list on the left, session numbers on the right, activity log below.
   // The pages themselves are the same as in the compact window. A global choice, kept with the window position.
   setWide(on, save = true) {
+    if (this.mobile) { on = false; save = false; } // mobile fork: the docked sheet is always compact
     if (on && this.uiPrefs().classic) { this.uiPrefs({ classic: false }); this.applyClassic(); }
     this.wide = on;
     this.root.host.classList.toggle('wide', on);
@@ -576,9 +588,11 @@ const UI = {
     this.lastSkillKey = this.skillKey();
     // Rebuilding the pane resets scrolling; keep the position when redrawing the same view.
     const view = [this.current, this.combatTab, this.rotationClass].join('|'), scroll = view === this.drawnView ? this.pane.scrollTop : 0;
+    const viewChanged = view !== this.drawnView;
     this.drawnView = view;
     this.refreshers = []; this.pane.replaceChildren();
     [...this.nav.children].forEach(b => b.setAttribute('aria-selected', String(b.textContent === this.current)));
+    if (this.mobile) this.nav.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const H = () => Settings.profile.hunt, M = () => Settings.profile.macro, P = () => Settings.profile.potion, C = () => Restock.cfg();
     if (this.current === 'Combat') {
       const subtabs = el('div', null, 'subtabs');
@@ -621,6 +635,8 @@ const UI = {
     this.balance();
     this.update();
     this.pane.scrollTop = scroll;
+    // Mobile fork: the whole sheet scrolls (lean-mobile.css); a new page starts at its top, just under the pinned tabs.
+    if (this.mobile && viewChanged) { const top = this.pane.offsetTop - this.nav.offsetHeight - 4; if (this.body.scrollTop > top) this.body.scrollTop = Math.max(0, top); }
   },
   // ---- Classic layout: an SBot-style frame and tab order (opt-in, screens at least 900 px wide) ----
   // Each tab is a list of the page sections above (title = the heading it gets here); a tab only exists when we have
@@ -673,7 +689,7 @@ const UI = {
   },
   applyClassic() {
     if (!this.root || !this.nav) return;
-    const host = this.root.host, was = !!this.classic, on = !!this.uiPrefs().classic && W.innerWidth >= 900;
+    const host = this.root.host, was = !!this.classic, on = !this.mobile && !!this.uiPrefs().classic && W.innerWidth >= 900;
     this.classic = on;
     host.classList.toggle('classic', on);
     this.classicButton.hidden = on;

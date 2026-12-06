@@ -35,6 +35,8 @@ skin_keys = ['f_lu','f_mu','f_ru','f_ls','f_rs','f_ld','f_md','f_rd',
              'tw_giant','tw_party','tw_elite','tw_unique','ic_attack','ic_recovery','ic_sit','ic_autoget']
 skin = 'const LEAN_SKIN = ' + __import__('json').dumps({k: skin[k] for k in skin_keys}, separators=(',', ':')) + ';'
 skin += '\nconst LEAN_CSS = ' + __import__('json').dumps((base / 'lean-skin.css').read_text(encoding='utf-8')) + ';'
+# Mobile fork: touch-sized sheet styles, applied only inside the OpenSRO Mobile app (see lean-mobile.css).
+skin += '\nconst MOBILE_CSS = ' + __import__('json').dumps((base / 'lean-mobile.css').read_text(encoding='utf-8')) + ';'
 header = '''// ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/

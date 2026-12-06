@@ -42,6 +42,7 @@ class IntegrationFeaturesTest {
         assertTrue(source.contains("lastToast: () => UI.lastToast"), "fork must expose NIX toasts to the app")
         assertTrue(source.contains("this.lastToast = { seq:"), "UI.toast must record the last toast")
         assertTrue(source.contains("restoreGear: () =>") && source.contains("acceptGear: () =>"), "fork must expose gear review actions")
+        assertTrue(source.contains("const MOBILE_CSS = ") && source.contains("this.mobile = W.__OPENSRO_MOBILE_BOT_LOADED__ === true"), "fork must ship the mobile UI mode")
     }
 
     @Test
