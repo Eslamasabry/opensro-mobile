@@ -357,6 +357,16 @@ const Controller = {
       // visit owns the character like a town trip does.
       this.guard('Quest', () => Quest.observe());
       if (Quest.trip) { Quest.tick(); this.mode = 'quest'; return; }
+      // Mobile fork: a teleport/ferry Travel planned for the hunting spot can stay active after the character reached the
+      // spot on foot (seen live: 10 minutes at the spot, Travel "walking to the teleporter", Hunt.tick never ran because
+      // the Travel branch below wins every tick). Arrived is arrived: drop the stale Travel and let hunting run.
+      if (Travel.active && !WalkBack.active && Hunt.running) {
+        const c = Hunt.cfg().center, p = World.pose(), d = Travel.active.dest;
+        if (c && p && d && dist2D(d, c) <= 300 && dist2D(p, c) <= Hunt.cfg().radius) {
+          Travel.cancel();
+          Log.info('Already at the hunting spot: the planned teleport or ferry is cancelled.');
+        }
+      }
       if (WalkBack.active) { this.mode = 'returning'; WalkBack.tick(); }
       else if (Travel.active) { this.mode = 'travelling'; Travel.tick(); }
       else if (Restock.recording) this.mode = 'recording';

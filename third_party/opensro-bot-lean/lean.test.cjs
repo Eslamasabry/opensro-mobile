@@ -9294,6 +9294,28 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
   assert.equal(f.BuffGear.startAfterRestore, false);
 });
+test('mobile fork: a stale Travel to the hunting spot is dropped once the character is there, so hunting runs', () => {
+  const f = fixture(), center = f.Settings.profile.hunt.center;
+  let hunted = 0, travelled = 0;
+  f.Hunt.running = true; f.Hunt.tick = () => { hunted++; };
+  f.Travel.tick = () => { travelled++; };
+  f.Travel.active = { dest: { ...center }, steps: [], index: 0, phase: 'walk', at: 0, banned: new Set(), replans: 0, label: '' };
+  f.Controller.tick();
+  assert.equal(f.Travel.active, null, 'the stale travel is cancelled');
+  assert.equal(travelled, 0);
+  assert.ok(hunted >= 1, 'hunting ticks instead');
+  assert.ok(f.Log.lines.some(l => /planned teleport or ferry is cancelled/.test(l.text)));
+});
+test('mobile fork: a Travel to somewhere else keeps going', () => {
+  const f = fixture();
+  let travelled = 0;
+  f.Hunt.running = true; f.Hunt.tick = () => {};
+  f.Travel.tick = () => { travelled++; };
+  f.Travel.active = { dest: { regionId: 1, x: 5000, y: 0, z: 100 }, steps: [], index: 0, phase: 'walk', at: 0, banned: new Set(), replans: 0, label: '' };
+  f.Controller.tick();
+  assert.ok(f.Travel.active, 'not cancelled');
+  assert.ok(travelled >= 1);
+});
 test('mobile fork: Gold Farm go-to-town starts a real town trip', () => {
   const f = fixture();
   let begun = 0; f.Town.begin = () => { begun++; f.Town.trip = { phase: 'recall' }; };

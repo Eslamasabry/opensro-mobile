@@ -178,8 +178,26 @@ async function tick() {
     }
   } else st.notRunningSince = 0;
 
-  // Stalled: running but no progress (kills / XP / gold / items) for 12 minutes.
+  // Stuck travelling: walking/teleporting/town for 20+ minutes without any progress is a stall too
+  // (seen live: a stale Travel kept NIX "walking to the teleporter" while standing at the spot).
   const key = [p.sess.kills, p.sess.xp, p.gold, p.sess.items].join('|');
+  if (busy && key === st.busyKey) {
+    st.busySince ||= now;
+    if (now - st.busySince > 20 * 60_000) {
+      st.busyStalls = (st.busyStalls || []).filter(t => now - t < 60 * 60_000); st.busyStalls.push(now);
+      if (st.busyStalls.length >= 2) {
+        await act('(() => { SROLean.travel.cancel(); SROLean.walkBack.cancel && SROLean.walkBack.cancel(); const T = SROLean.town; if (!T.trip) T.begin(); return T.trip ? T.trip.phase : T.message; })()', 'town trip after long stuck travel');
+        notify('travel', `Kuter was stuck travelling for 20+ minutes again (${p.state}); I sent it to town to reset.`);
+      } else {
+        await act('(() => { SROLean.travel.cancel(); SROLean.walkBack.start(true); return SROLean.walkBack.active ? "walking" : "not walking"; })()', 'restart walk after long stuck travel');
+        notify('travel', `Kuter was stuck travelling for 20+ minutes (${p.state}); I restarted the walk to the spot.`);
+      }
+      st.busySince = 0;
+      return;
+    }
+  } else { st.busySince = busy ? now : 0; st.busyKey = key; }
+
+  // Stalled: running but no progress (kills / XP / gold / items) for 12 minutes.
   if (key !== st.lastProgressKey || busy || !p.running) { st.lastProgressKey = key; st.lastProgressAt = now; }
   else if (now - st.lastProgressAt > 12 * 60_000) {
     st.stalls = st.stalls.filter(t => now - t < 60 * 60_000); st.stalls.push(now);
