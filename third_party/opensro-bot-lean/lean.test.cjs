@@ -9322,6 +9322,25 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });
+test('mobile fork: sBot rotation goes round-robin and waits for the last action', () => {
+  const f = fixture(), M = f.Settings.profile.macro;
+  M.rotations.normal = [{ id: 1, group: 1 }, { id: 2, group: 2 }, { id: 3, group: 3 }];
+  f.World.bestOfGroup = (g, id) => id;
+  const order = l => l.map(e => e.id).join(',');
+  f.Combat.lastCastId = 1;
+  assert.equal(order(f.Combat.rotation('normal')), '1,2,3', 'priority order without the option');
+  M.sbotRotation = true;
+  assert.equal(order(f.Combat.rotation('normal')), '2,3,1', 'after skill 1 comes skill 2');
+  f.Combat.lastCastId = 3;
+  assert.equal(order(f.Combat.rotation('normal')), '1,2,3', 'wraps around');
+  f.World.skill = id => ({ actionMs: 3000 });
+  f.World.isCasting = () => false;
+  f.Combat.lastCastAt = 100000; // the fixture clock starts at 100000 ms
+  f.advance(1000);
+  assert.equal(f.Combat.busy(), true, 'still inside the 3 s action');
+  f.advance(2500);
+  assert.equal(f.Combat.busy(), false, 'free after the action');
+});
 test('mobile fork: a fight on the way does not start buff swaps until the hunting spot', () => {
   const f = buffGearFixture();
   f.World.simOffset = 0;

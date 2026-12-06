@@ -11884,6 +11884,25 @@ const Search = {
 
 
 // Single owner for movement/combat/pickup. Potion use remains a separate emergency lane.
+// Mobile fork: sBot-style rotation (opt-in: Settings.profile.macro.sbotRotation). Combat.fight walks the rotation from
+// the top every time, so the first skill is retried after every other one (live: Dare Devil every second cast, refused
+// on cooldown; Triple Swing and Bash never reached). Round-robin instead: start after the skill cast last, skipping
+// skills on cooldown as before. Also wait out the last skill's action time before the next cast: sending during the
+// action is refused as "cooldown or action recovery" (live: repeated readiness refusals after the 3.2 s Dare Devil).
+const priorityRotation = Combat.rotation;
+Combat.rotation = function (cls) {
+  const list = priorityRotation.call(this, cls);
+  if (!Settings.profile.macro.sbotRotation || list.length < 2 || !this.lastCastId) return list;
+  const i = list.findIndex(e => this.resolve(e) === this.lastCastId);
+  return i < 0 ? list : list.slice(i + 1).concat(list.slice(0, i + 1));
+};
+const combatBusy = Combat.busy;
+Combat.busy = function () {
+  if (combatBusy.call(this)) return true;
+  if (!Settings.profile.macro.sbotRotation || !this.lastCastId) return false;
+  const action = World.skill(this.lastCastId)?.actionMs || 0;
+  return action > 0 && now() - this.lastCastAt < action;
+};
 const startHunting = Hunt.start;
 Hunt.start = function (...args) {
   // A swap cut short by death or a world change restores itself during hunting; only a review the player must do blocks the start.

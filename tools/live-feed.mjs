@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 const ADB = '/root/projects/.toolchain/bin/adb';
 const PORT = 9222;
 const IMPORTANT = /WARN|ERROR|Hunting (started|stopped)|stopped by itself|Town trip started|Town arrival|Town service complete|Landed|died|Dead|revive|Combat gear restored|interrupted|timed out|unconfirmed|Travel|teleport|Back at the hunting spot|Walk-back ended|stuck|refused|Entering the game|Reconnect|Disconnected|Logged|bag is full|Inventory full|No reverse|Gold Farm|level up|Level up|SoX found|Cannot/i;
-const NOISE = /Skill icon unavailable|potion consumptions observed|Searching for target|Selected target|Inventory gain observed|Town phase:|Town buy: inventory result|Route check|Route: loading|Casting buff|Equipping .* for buffs|Buff equipment cycle started|Restoring combat gear\.$|Game reported: attackLocked/;
+const NOISE = /Skill icon unavailable|potion consumptions observed|Searching for target|Selected target|Inventory gain observed|Town phase:|Town buy: inventory result|Route check|Route: loading|Casting buff|Equipping .* for buffs|Buff equipment cycle started|Restoring combat gear\.$|Game reported: attackLocked|Potion consumption was not confirmed|Couldn.t confirm potion use/;
 
 let lastAt = 0, lastStatusAt = 0, base = null, pidSeen = '';
 const out = s => process.stdout.write(s + '\n');
@@ -60,6 +60,7 @@ for (;;) {
       if (!base) { base = { kills: p.kills, gold: BigInt(p.gold || '0'), t: now }; out(`FEED START: ${p.state} | ${p.spot} | gold ${(Number(p.gold) / 1e6).toFixed(2)}M`); lastStatusAt = now; }
       else if (now - lastStatusAt >= 120000) {
         lastStatusAt = now;
+        if (p.kills < base.kills) { base.kills = p.kills; } // session counters reset (app restart / new session)
         const dGold = BigInt(p.gold || '0') - base.gold, mins = (now - base.t) / 60000;
         out(`STATUS ${hhmm(now)} | ${p.running ? 'RUN' : 'IDLE'} | ${p.state} | ${p.spot} | HP ${p.hp ?? '-'}% | bag ${p.bag} free | kills +${p.kills - base.kills} | net gold ${dGold >= 0n ? '+' : ''}${(Number(dGold) / 1e6).toFixed(2)}M in ${mins.toFixed(0)} min`);
       }
