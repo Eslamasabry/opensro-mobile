@@ -444,8 +444,10 @@ const GoldFarm = {
       if (town) Town.fill(town, true, pose || town.arrival);
     }
     Town.cfg().enabled = true;
-    Town.start();
-    return { ok: true, message: 'Starting town trip.' };
+    // Town.begin() is NIX's trip entry (Town.start never existed, so this button used to throw).
+    if (Town.trip) return { ok: true, message: 'A town trip is already under way.' };
+    Town.begin();
+    return Town.trip ? { ok: true, message: 'Starting town trip.' } : { ok: false, message: Town.message || 'The town trip could not start.' };
   },
 
   stop() {
