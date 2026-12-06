@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -120,7 +120,7 @@ fun CharacterSelectScreen(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(uiState.roster, key = { it.id }) { ch ->
+                    itemsIndexed(uiState.roster, key = { idx, ch -> "${ch.id}_${ch.name}_$idx" }) { _, ch ->
                         CharacterCard(character = ch, onEnter = { onEnterCharacter(ch) })
                     }
                 }

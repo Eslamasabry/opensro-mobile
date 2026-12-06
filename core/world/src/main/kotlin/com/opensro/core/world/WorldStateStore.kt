@@ -7,6 +7,7 @@ import com.opensro.core.protocol.ItemTypeMasks
 import com.opensro.core.protocol.ProtocolEvent
 import com.opensro.core.protocol.TransportPhase
 import com.opensro.core.protocol.WorldPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,13 @@ class WorldStateStore {
 
     suspend fun collectFrom(events: Flow<ProtocolEvent>) {
         events.collect { event ->
-            applyEvent(event, System.currentTimeMillis())
+            try {
+                applyEvent(event, System.currentTimeMillis())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                appendLog("WARN", "World state error on ${event::class.simpleName}: ${t.message}")
+            }
         }
     }
 
@@ -100,22 +107,22 @@ class WorldStateStore {
             }
             is ProtocolEvent.BootstrapLoaded -> {
                 val b = event.bootstrap
-                val skills = b.learnedSkillIds.map { id ->
+                val skills = b.learnedSkillIds.distinct().map { id ->
                     val meta = b.skillsCatalog[id]
                     LearnedSkillEntry(
                         id = id,
                         group = meta?.group ?: 0,
                         level = meta?.level ?: 1,
-                        name = meta?.name?.takeIf { it.isNotBlank() } ?: "Skill#$id",
-                        cooldownMs = meta?.cooldownMs ?: 0,
+                        name = meta?.effectiveName?.takeIf { it.isNotBlank() } ?: "Skill#$id",
+                        cooldownMs = meta?.effectiveCooldownMs ?: 0,
                         mpCost = meta?.mp ?: 0,
-                        targetRequired = meta?.targetRequired ?: false,
+                        targetRequired = meta?.effectiveTargetRequired ?: false,
                         passive = meta?.passive ?: false,
                         basicAttack = meta?.basicAttack ?: false,
                     )
                 }.sortedBy { it.name }
 
-                val items = b.items.map {
+                val items = b.items.associateBy { it.slot }.values.map {
                     InventoryEntry(
                         slot = it.slot,
                         refObjId = it.refObjId,

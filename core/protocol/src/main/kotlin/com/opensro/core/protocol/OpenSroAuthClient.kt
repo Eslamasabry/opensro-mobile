@@ -41,6 +41,7 @@ class OpenSroAuthClient(
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
 
     suspend fun fetchServers(apiBase: String = ProtocolConstants.DEFAULT_API_BASE): List<ServerRecord> =
@@ -80,13 +81,14 @@ class OpenSroAuthClient(
         val token = dto.sessionToken?.takeIf { it.isNotBlank() }
             ?: throw ApiRequestException(200, "INVALID_RESPONSE", "Missing session token from login response")
         val resolvedDivision = dto.divisionId?.takeIf { it.isNotBlank() } ?: serverId
-        val transportUrl = dto.transportUrl?.takeIf { it.isNotBlank() }
+        val rawTransportUrl = dto.transportUrl?.takeIf { it.isNotBlank() }
             ?: throw ApiRequestException(200, "INVALID_RESPONSE", "Missing transportUrl from login response")
+        val resolvedTransportUrl = resolveTransportBase(rawTransportUrl, base)
         LoginSession(
             apiBase = base,
             sessionToken = token,
             divisionId = resolvedDivision,
-            transportUrl = transportUrl,
+            transportUrl = resolvedTransportUrl,
             edgeRoute = dto.transportRoute ?: false,
             nativeServerName = dto.nativeServerName,
         )
@@ -240,8 +242,22 @@ class OpenSroAuthClient(
             return trimmed
         }
 
-        fun normalizeTransportEndpoints(advertisedUrl: String): Pair<String, String> {
-            val parsed = advertisedUrl.trim().toHttpUrl()
+        fun resolveTransportBase(advertisedUrl: String, fallbackApiBase: String? = null): String {
+            val trimmed = advertisedUrl.trim()
+            return if (trimmed.startsWith("/")) {
+                val baseHttp = (fallbackApiBase ?: ProtocolConstants.DEFAULT_API_BASE).trim().toHttpUrl()
+                baseHttp.resolve(trimmed)?.toString()
+                    ?: throw IllegalArgumentException("Invalid relative transportUrl: $advertisedUrl")
+            } else {
+                trimmed
+            }
+        }
+
+        fun normalizeTransportEndpoints(
+            advertisedUrl: String,
+            fallbackApiBase: String? = null,
+        ): Pair<String, String> {
+            val parsed = resolveTransportBase(advertisedUrl, fallbackApiBase).toHttpUrl()
             val path = parsed.encodedPath.removeSuffix("/")
             val basePath = if (path.endsWith("/transport/ws")) {
                 path.removeSuffix("/transport/ws")

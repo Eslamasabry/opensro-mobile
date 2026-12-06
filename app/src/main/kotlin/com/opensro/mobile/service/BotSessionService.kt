@@ -17,6 +17,7 @@ import com.opensro.core.world.WorldState
 import com.opensro.mobile.MainActivity
 import com.opensro.mobile.OpenSroApplication
 import com.opensro.mobile.R
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,9 @@ import java.text.NumberFormat
 import java.util.Locale
 
 class BotSessionService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> },
+    )
     private var collectorJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNotifyAtMs = 0L
@@ -38,8 +41,8 @@ class BotSessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
-        acquireWakeLock()
+        runCatching { ensureChannel() }
+        runCatching { acquireWakeLock() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -56,20 +59,27 @@ class BotSessionService : Service() {
                 } else {
                     controller.botEngine.stop()
                 }
-                val mgr = getSystemService(NotificationManager::class.java)
-                mgr.notify(
-                    NOTIFICATION_ID,
-                    buildNotification(controller.worldStore.state.value, controller.botEngine.state.value),
-                )
+                runCatching {
+                    val mgr = getSystemService(NotificationManager::class.java)
+                    mgr?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(controller.worldStore.state.value, controller.botEngine.state.value),
+                    )
+                }
                 return START_STICKY
             }
         }
 
         val notification = buildNotification(controller.worldStore.state.value, controller.botEngine.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (collectorJob == null) {
@@ -81,8 +91,10 @@ class BotSessionService : Service() {
                     if (botState.mode != lastMode || now - lastNotifyAtMs >= 2_000L) {
                         lastMode = botState.mode
                         lastNotifyAtMs = now
-                        val mgr = getSystemService(NotificationManager::class.java)
-                        mgr.notify(NOTIFICATION_ID, buildNotification(state, botState))
+                        runCatching {
+                            val mgr = getSystemService(NotificationManager::class.java)
+                            mgr?.notify(NOTIFICATION_ID, buildNotification(state, botState))
+                        }
                     }
                 }
             }

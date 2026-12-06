@@ -1,5 +1,7 @@
 package com.opensro.core.protocol
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +30,12 @@ class OpenSroTransport(
     private val httpClient: OkHttpClient,
     private val authClient: OpenSroAuthClient,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, t ->
+        _events.tryEmit(
+            ProtocolEvent.Warning("Transport coroutine error: ${t.message ?: t::class.simpleName}"),
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val _events = MutableSharedFlow<ProtocolEvent>(extraBufferCapacity = 512)
     val events: Flow<ProtocolEvent> = _events.asSharedFlow()
 
@@ -159,7 +166,23 @@ class OpenSroTransport(
         actorJob = scope.launch {
             for (rawBytes in channel) {
                 if (!isActive || epoch != connectionEpoch.get()) break
-                handleBinaryMessage(epoch, rawBytes)
+                try {
+                    handleBinaryMessage(epoch, rawBytes)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (epoch == connectionEpoch.get() && !manualDisconnect.get()) {
+                        val msg = t.message ?: t::class.simpleName ?: "Protocol handling error"
+                        setPhase(TransportPhase.DISCONNECTED, msg)
+                        _events.tryEmit(
+                            ProtocolEvent.Disconnected(
+                                reason = "Protocol error: $msg",
+                                canResume = resumeToken.isNotEmpty() && worldBound,
+                            ),
+                        )
+                        closeSocketOnly()
+                    }
+                }
             }
         }
 
@@ -332,9 +355,32 @@ class OpenSroTransport(
                 closeSocketOnly()
             }
             is EnterWorldResult.Accepted -> {
-                val wrapper = WorldPacketDecoders.parseEnterWorldWrapper(result.jsonText)
-                val bootstrapDto = wrapper.bootstrap
-                    ?: throw ProtocolDecodeException("EnterWorld JSON missing bootstrap")
+                val wrapper = try {
+                    WorldPacketDecoders.parseEnterWorldWrapper(result.jsonText)
+                } catch (t: Throwable) {
+                    if (epoch == connectionEpoch.get()) {
+                        _events.tryEmit(
+                            ProtocolEvent.Disconnected(
+                                reason = "Invalid EnterWorld payload: ${t.message}",
+                                canResume = false,
+                            ),
+                        )
+                        closeSocketOnly()
+                    }
+                    return
+                }
+                val bootstrapDto = wrapper.bootstrap ?: run {
+                    if (epoch == connectionEpoch.get()) {
+                        _events.tryEmit(
+                            ProtocolEvent.Disconnected(
+                                reason = "EnterWorld JSON missing bootstrap",
+                                canResume = false,
+                            ),
+                        )
+                        closeSocketOnly()
+                    }
+                    return
+                }
 
                 if (wrapper.v == 2 && wrapper.references != null) {
                     setPhase(TransportPhase.LOADING_REFERENCES, "Downloading world references...")
@@ -348,6 +394,8 @@ class OpenSroTransport(
                         if (epoch != connectionEpoch.get()) return
                         val externalRefs = WorldPacketDecoders.parseWorldReferences(refsJson)
                         applyBootstrap(bootstrapDto, externalRefs)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (t: Throwable) {
                         if (epoch == connectionEpoch.get()) {
                             _events.tryEmit(
@@ -360,7 +408,19 @@ class OpenSroTransport(
                         }
                     }
                 } else {
-                    applyBootstrap(bootstrapDto, null)
+                    try {
+                        applyBootstrap(bootstrapDto, null)
+                    } catch (t: Throwable) {
+                        if (epoch == connectionEpoch.get()) {
+                            _events.tryEmit(
+                                ProtocolEvent.Disconnected(
+                                    reason = "Bootstrap decode failed: ${t.message}",
+                                    canResume = false,
+                                ),
+                            )
+                            closeSocketOnly()
+                        }
+                    }
                 }
             }
         }
@@ -488,14 +548,19 @@ class OpenSroTransport(
             var tick = 0
             while (isActive && epoch == connectionEpoch.get()) {
                 delay(ProtocolConstants.STREAM_ACK_INTERVAL_MS)
-                val pos = streamPosition.get()
-                if (pos > lastAckedPosition) {
-                    sendStreamAckNow(pos)
-                }
-                tick++
-                if (tick % 5 == 0) {
-                    lastPingSentAtMs = System.currentTimeMillis()
-                    sendFrame(Opcodes.OP_PING, byteArrayOf(0x4F, 0x53, 0x52, 0x4F))
+                try {
+                    val pos = streamPosition.get()
+                    if (pos > lastAckedPosition) {
+                        sendStreamAckNow(pos)
+                    }
+                    tick++
+                    if (tick % 5 == 0) {
+                        lastPingSentAtMs = System.currentTimeMillis()
+                        sendFrame(Opcodes.OP_PING, byteArrayOf(0x4F, 0x53, 0x52, 0x4F))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                 }
             }
         }

@@ -9,6 +9,7 @@ class OpenSroApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         sessionController = SessionController(this)
     }
 }

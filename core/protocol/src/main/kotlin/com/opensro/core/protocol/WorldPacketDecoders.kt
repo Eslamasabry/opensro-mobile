@@ -24,22 +24,22 @@ class WorldReferenceRegistry {
 
     fun installFrom(
         refObjs: List<RefObjDto>?,
-        refItems: List<RefItemDto>,
-        refSkills: List<RefSkillDto>,
+        refItems: List<RefItemDto>?,
+        refSkills: List<RefSkillDto>?,
         externalRefs: WorldReferencesDto? = null,
     ) {
         if (externalRefs != null) {
             clear()
-            for (obj in externalRefs.refObjSnapshot) objects[obj.refObjId] = obj
-            for (item in externalRefs.refItemSnapshot) items[item.refObjId] = item
-            for (skill in externalRefs.refSkillSnapshot) skills[skill.id] = skill
+            for (obj in externalRefs.refObjSnapshot.orEmpty()) objects[obj.refObjId] = obj
+            for (item in externalRefs.refItemSnapshot.orEmpty()) items[item.refObjId] = item
+            for (skill in externalRefs.refSkillSnapshot.orEmpty()) skills[skill.id] = skill
         } else if (refObjs != null) {
             clear()
         }
         // Merge own / delta rows from bootstrap
         refObjs?.forEach { objects[it.refObjId] = it }
-        for (item in refItems) items[item.refObjId] = item
-        for (skill in refSkills) skills[skill.id] = skill
+        refItems?.forEach { items[it.refObjId] = it }
+        refSkills?.forEach { skills[it.id] = it }
     }
 }
 
@@ -47,6 +47,7 @@ object WorldPacketDecoders {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
 
     fun parseEnterWorldWrapper(jsonText: String): EnterWorldWrapperDto =
@@ -63,9 +64,9 @@ object WorldPacketDecoders {
             ?: throw ProtocolDecodeException("Missing localPlayerEntry in EnterWorld bootstrap")
         val charDto = dto.character
             ?: throw ProtocolDecodeException("Missing character in EnterWorld bootstrap")
-        val sp = localEntry.startProfile
+        val sp = localEntry.startProfile ?: StartProfileDto()
 
-        val decodedItems = dto.equipItems.mapNotNull { row ->
+        val decodedItems = dto.equipItems.orEmpty().mapNotNull { row ->
             runCatching {
                 decodeInventoryItemRow(row, registry)
             }.getOrNull()
@@ -83,20 +84,20 @@ object WorldPacketDecoders {
             ),
             walkSpeed = localEntry.walkSpeed.takeIf { it > 0f } ?: 20f,
             runSpeed = localEntry.runSpeed.takeIf { it > 0f } ?: 50f,
-            level = charDto.level,
-            maxLevel = charDto.maxLevel,
-            hp = charDto.hp,
-            mp = charDto.mp,
-            maxHp = charDto.maxHp,
-            maxMp = charDto.maxMp,
+            level = charDto.level ?: 1,
+            maxLevel = charDto.maxLevel ?: 110,
+            hp = charDto.hp ?: charDto.currentHp ?: 0L,
+            mp = charDto.mp ?: charDto.currentMp ?: 0L,
+            maxHp = charDto.maxHp ?: 0L,
+            maxMp = charDto.maxMp ?: 0L,
             gold = jsonLongOrZero(charDto.gold),
             experience = jsonStringOrZero(charDto.experience),
-            skillPoints = charDto.skillPoints,
-            statPoints = charDto.statPoints,
-            berserkGauge = charDto.berserkGauge,
+            skillPoints = charDto.skillPoints ?: 0L,
+            statPoints = charDto.statPoints ?: 0,
+            berserkGauge = charDto.berserkPoints ?: charDto.berserkGauge ?: 0,
             inventorySlotCount = dto.inventorySlotCount,
             equipmentSlotCount = dto.equipmentSlotCount,
-            learnedSkillIds = charDto.skills,
+            learnedSkillIds = charDto.skills.orEmpty(),
             skillsCatalog = registry.skills.toMap(),
             itemsCatalog = registry.items.toMap(),
             objectsCatalog = registry.objects.toMap(),
@@ -108,8 +109,9 @@ object WorldPacketDecoders {
         row: BootstrapItemRowDto,
         registry: WorldReferenceRegistry,
     ): DecodedInventoryItem? {
-        if (row.body.isEmpty()) return null
-        val bytes = ByteArray(row.body.size) { idx -> (row.body[idx] and 0xFF).toByte() }
+        val body = row.body.orEmpty()
+        if (body.isEmpty()) return null
+        val bytes = ByteArray(body.size) { idx -> (body[idx] and 0xFF).toByte() }
         return decodeInventoryItemAt(bytes, 0, row.slot, registry).first
     }
 

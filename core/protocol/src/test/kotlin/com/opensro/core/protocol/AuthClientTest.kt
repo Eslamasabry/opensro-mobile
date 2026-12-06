@@ -18,6 +18,13 @@ class AuthClientTest {
         val (localHttp, localWs) = OpenSroAuthClient.normalizeTransportEndpoints("http://127.0.0.1:8787/shards/1")
         assertEquals("http://127.0.0.1:8787/shards/1", localHttp)
         assertEquals("ws://127.0.0.1:8787/shards/1/transport/ws", localWs)
+
+        val (relHttp, relWs) = OpenSroAuthClient.normalizeTransportEndpoints(
+            "/shards/global-official",
+            "https://opensro.online/api",
+        )
+        assertEquals("https://opensro.online/shards/global-official", relHttp)
+        assertEquals("wss://opensro.online/shards/global-official/transport/ws", relWs)
     }
 
     @Test

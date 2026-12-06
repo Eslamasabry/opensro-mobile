@@ -19,7 +19,9 @@ import com.opensro.core.protocol.ProtocolOutdatedException
 import com.opensro.core.protocol.ServerRecord
 import com.opensro.core.protocol.TransportPhase
 import com.opensro.core.world.WorldStateStore
+import com.opensro.mobile.CrashReporter
 import com.opensro.mobile.service.BotSessionService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,12 +59,16 @@ data class AppUiState(
     val roster: List<CharacterSummary> = emptyList(),
     val loadingRoster: Boolean = false,
     val activeCharacter: String? = null,
+    val lastCrashLog: String? = null,
 )
 
 class SessionController(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("opensro_mobile_v2", Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val uiExceptionHandler = CoroutineExceptionHandler { _, t ->
+        worldStore.appendLog("WARN", "Session error: ${t.message ?: t::class.simpleName}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + uiExceptionHandler)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     val httpClient = OpenSroAuthClient.createDefaultHttpClient()
@@ -103,6 +109,7 @@ class SessionController(context: Context) {
             selectedServerId = prefs.getString("server_id", "global-official") ?: "global-official",
             savedUsername = prefs.getString("username", "") ?: "",
             rememberUsername = prefs.getBoolean("remember_username", true),
+            lastCrashLog = CrashReporter.readLastCrash(appContext),
         ),
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -183,6 +190,11 @@ class SessionController(context: Context) {
                 }
             }
         }
+    }
+
+    fun dismissCrashLog() {
+        CrashReporter.clearLastCrash(appContext)
+        _uiState.update { it.copy(lastCrashLog = null) }
     }
 
     fun selectServer(serverId: String) {
@@ -409,15 +421,21 @@ class SessionController(context: Context) {
     }
 
     private fun startForegroundService() {
-        val intent = Intent(appContext, BotSessionService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            appContext.startForegroundService(intent)
-        } else {
-            appContext.startService(intent)
+        runCatching {
+            val intent = Intent(appContext, BotSessionService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appContext.startForegroundService(intent)
+            } else {
+                appContext.startService(intent)
+            }
+        }.onFailure { err ->
+            worldStore.appendLog("WARN", "Background service start skipped: ${err.message}")
         }
     }
 
     private fun stopForegroundService() {
-        appContext.stopService(Intent(appContext, BotSessionService::class.java))
+        runCatching {
+            appContext.stopService(Intent(appContext, BotSessionService::class.java))
+        }
     }
 }

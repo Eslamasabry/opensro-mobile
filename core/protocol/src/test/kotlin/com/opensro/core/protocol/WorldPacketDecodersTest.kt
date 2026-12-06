@@ -225,4 +225,87 @@ class WorldPacketDecodersTest {
         assertEquals(1, shop.offers.size)
         assertEquals("HP Recovery Potion", shop.offers[0].name)
     }
+
+    @Test
+    fun `enter world wrapper handles Go null slices and nested ui skill rows`() {
+        val wrapperJson = """
+            {
+              "v": 2,
+              "references": {
+                "path": "/transport/references/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json",
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "bytes": 128
+              },
+              "bootstrap": {
+                "protocolVersion": 28,
+                "nativeResult": 1,
+                "inventorySlotCount": 45,
+                "equipmentSlotCount": 13,
+                "equipItems": null,
+                "avatarItems": null,
+                "refSkillSnapshot": null,
+                "refItemSnapshot": null,
+                "refObjSnapshot": null,
+                "localPlayerEntry": {
+                  "modelRef": 1907,
+                  "walkSpeed": 18.5,
+                  "runSpeed": 55.0,
+                  "startProfile": { "regionId": 25000, "x": 969.0, "y": 0.0, "z": 1369.0, "angle": 0 }
+                },
+                "character": {
+                  "name": "HeroNullTest",
+                  "level": null,
+                  "maxLevel": null,
+                  "currentHp": 1200,
+                  "maxHp": 1400,
+                  "currentMp": 800,
+                  "maxMp": 900,
+                  "gold": 5000,
+                  "experience": "42",
+                  "skillPoints": 1500,
+                  "statPoints": 0,
+                  "berserkPoints": 4,
+                  "skills": null
+                }
+              }
+            }
+        """.trimIndent()
+        val wrapper = WorldPacketDecoders.parseEnterWorldWrapper(wrapperJson)
+        val refsJson = """
+            {
+              "referencesVersion": 1,
+              "skillLifecycleVersion": 1,
+              "refSkillSnapshot": [
+                {
+                  "id": 310,
+                  "group": 12,
+                  "level": 3,
+                  "ui": {
+                    "name": "SKILL_CH_SWORD_01",
+                    "cooldownMs": 3000,
+                    "targetRequired": true
+                  }
+                }
+              ],
+              "refItemSnapshot": null,
+              "refObjSnapshot": null
+            }
+        """.trimIndent()
+        val refs = WorldPacketDecoders.parseWorldReferences(refsJson)
+        val registry = WorldReferenceRegistry()
+        val bootDto = wrapper.bootstrap!!
+        registry.installFrom(bootDto.refObjSnapshot, bootDto.refItemSnapshot, bootDto.refSkillSnapshot, refs)
+        val decoded = WorldPacketDecoders.buildBootstrap(bootDto, registry)
+
+        assertEquals("HeroNullTest", decoded.characterName)
+        assertEquals(1, decoded.level)
+        assertEquals(1200L, decoded.hp)
+        assertEquals(800L, decoded.mp)
+        assertEquals(4, decoded.berserkGauge)
+        assertEquals(0, decoded.learnedSkillIds.size)
+        val sk = registry.skills[310]!!
+        assertEquals("SKILL_CH_SWORD_01", sk.effectiveName)
+        assertEquals(3000, sk.effectiveCooldownMs)
+        assertTrue(sk.effectiveTargetRequired)
+    }
 }

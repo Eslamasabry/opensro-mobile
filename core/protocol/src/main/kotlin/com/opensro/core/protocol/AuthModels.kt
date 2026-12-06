@@ -107,9 +107,19 @@ data class ReferencesDescriptor(
 data class WorldReferencesDto(
     val referencesVersion: Int = 0,
     val skillLifecycleVersion: Int = 0,
-    val refSkillSnapshot: List<RefSkillDto> = emptyList(),
-    val refItemSnapshot: List<RefItemDto> = emptyList(),
-    val refObjSnapshot: List<RefObjDto> = emptyList(),
+    val refSkillSnapshot: List<RefSkillDto>? = null,
+    val refItemSnapshot: List<RefItemDto>? = null,
+    val refObjSnapshot: List<RefObjDto>? = null,
+)
+
+@Serializable
+data class RefSkillUiDto(
+    val name: String? = null,
+    val cooldownMs: Int = 0,
+    val targetRequired: Boolean = false,
+    val groundTarget: Boolean = false,
+    val spCost: Int = 0,
+    val trainable: Boolean = false,
 )
 
 @Serializable
@@ -128,7 +138,17 @@ data class RefSkillDto(
     val groundTarget: Boolean = false,
     val basicAttack: Boolean = false,
     val targets: Int = 0,
-)
+    val ui: RefSkillUiDto? = null,
+) {
+    val effectiveName: String?
+        get() = ui?.name?.takeIf { it.isNotBlank() } ?: name
+
+    val effectiveCooldownMs: Int
+        get() = if (cooldownMs > 0) cooldownMs else ui?.cooldownMs ?: 0
+
+    val effectiveTargetRequired: Boolean
+        get() = targetRequired || (ui?.targetRequired == true)
+}
 
 @Serializable
 data class RefItemDto(
@@ -167,10 +187,10 @@ data class EnterWorldBootstrapDto(
     val character: BootstrapCharacterDto? = null,
     val inventorySlotCount: Int = 45,
     val equipmentSlotCount: Int = 13,
-    val equipItems: List<BootstrapItemRowDto> = emptyList(),
-    val avatarItems: List<BootstrapItemRowDto> = emptyList(),
-    val refSkillSnapshot: List<RefSkillDto> = emptyList(),
-    val refItemSnapshot: List<RefItemDto> = emptyList(),
+    val equipItems: List<BootstrapItemRowDto>? = null,
+    val avatarItems: List<BootstrapItemRowDto>? = null,
+    val refSkillSnapshot: List<RefSkillDto>? = null,
+    val refItemSnapshot: List<RefItemDto>? = null,
     val refObjSnapshot: List<RefObjDto>? = null,
 )
 
@@ -180,7 +200,7 @@ data class LocalPlayerEntryDto(
     val walkSpeed: Float = 20f,
     val runSpeed: Float = 50f,
     val pvpState: Int = 0,
-    val startProfile: StartProfileDto = StartProfileDto(),
+    val startProfile: StartProfileDto? = null,
 )
 
 @Serializable
@@ -195,18 +215,21 @@ data class StartProfileDto(
 @Serializable
 data class BootstrapCharacterDto(
     val name: String = "",
-    val level: Int = 1,
-    val maxLevel: Int = 110,
-    val hp: Long = 0L,
-    val mp: Long = 0L,
-    val maxHp: Long = 0L,
-    val maxMp: Long = 0L,
+    val level: Int? = null,
+    val maxLevel: Int? = null,
+    val hp: Long? = null,
+    val mp: Long? = null,
+    val currentHp: Long? = null,
+    val currentMp: Long? = null,
+    val maxHp: Long? = null,
+    val maxMp: Long? = null,
     val gold: JsonElement? = null,
     val experience: JsonElement? = null,
-    val skillPoints: Long = 0L,
-    val statPoints: Int = 0,
-    val berserkGauge: Int = 0,
-    val skills: List<Int> = emptyList(),
+    val skillPoints: Long? = null,
+    val statPoints: Int? = null,
+    val berserkGauge: Int? = null,
+    val berserkPoints: Int? = null,
+    val skills: List<Int>? = null,
     val quickSlots: JsonArray? = null,
 )
 
@@ -214,5 +237,5 @@ data class BootstrapCharacterDto(
 data class BootstrapItemRowDto(
     val slot: Int,
     val refObjId: Int,
-    val body: List<Int> = emptyList(),
+    val body: List<Int>? = null,
 )

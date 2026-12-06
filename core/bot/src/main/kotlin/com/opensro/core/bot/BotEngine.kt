@@ -7,6 +7,8 @@ import com.opensro.core.protocol.WorldPoint
 import com.opensro.core.world.WorldCoordinateMath
 import com.opensro.core.world.WorldState
 import com.opensro.core.world.WorldStateStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +28,10 @@ class BotEngine(
     private val planner: TravelPlanner,
     private var dispatcher: CommandDispatcher,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val botExceptionHandler = CoroutineExceptionHandler { _, t ->
+        worldStore.appendLog("WARN", "Bot loop error: ${t.message ?: t::class.simpleName}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + botExceptionHandler)
     private var loopJob: Job? = null
 
     private val survival = SurvivalController(worldStore)
@@ -49,7 +54,13 @@ class BotEngine(
         if (loopJob?.isActive == true) return
         loopJob = scope.launch {
             while (isActive) {
-                tickOnce(System.currentTimeMillis())
+                try {
+                    tickOnce(System.currentTimeMillis())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    worldStore.appendLog("WARN", "Bot tick error: ${t.message ?: t::class.simpleName}")
+                }
                 delay(100L)
             }
         }

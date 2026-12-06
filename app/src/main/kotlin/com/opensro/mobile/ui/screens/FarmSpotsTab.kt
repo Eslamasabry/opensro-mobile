@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -131,7 +132,7 @@ fun FarmSpotsTab(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(nearbyMobs, key = { it.name }) { mob ->
+                    itemsIndexed(nearbyMobs, key = { idx, mob -> "${mob.name}_${mob.refObjId}_$idx" }) { _, mob ->
                         val isOnly = botState.config.monsterFilter.includeNames.any { it.equals(mob.name, ignoreCase = true) }
                         val isSkip = botState.config.monsterFilter.excludeNames.any { it.equals(mob.name, ignoreCase = true) }
                         Card(

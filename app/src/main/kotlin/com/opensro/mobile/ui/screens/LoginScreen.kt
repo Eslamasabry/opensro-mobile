@@ -1,8 +1,11 @@
 package com.opensro.mobile.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,7 +61,9 @@ fun LoginScreen(
     onSelectServer: (String) -> Unit,
     onSignIn: (username: String, password: String, serverId: String, rememberUsername: Boolean) -> Unit,
     onLaunch3DMode: () -> Unit,
+    onDismissCrashLog: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var username by remember(uiState.savedUsername) { mutableStateOf(uiState.savedUsername) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -81,10 +88,56 @@ fun LoginScreen(
                     color = SroColors.Gold,
                 )
                 Text(
-                    text = "v2.0 Pure Native Engine • Protocol ${ProtocolConstants.PROTOCOL_VERSION}",
+                    text = "v2.0.1 Pure Native Engine • Protocol ${ProtocolConstants.PROTOCOL_VERSION}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SroColors.TextSecondary,
                 )
+            }
+
+            if (uiState.lastCrashLog != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SroColors.Crimson.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, SroColors.Crimson),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Previous Crash Report",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SroColors.Crimson,
+                        )
+                        Text(
+                            text = uiState.lastCrashLog,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 10,
+                            color = SroColors.TextPrimary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(ClipData.newPlainText("OpenSRO Crash", uiState.lastCrashLog))
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            ) {
+                                Text("Copy Log")
+                            }
+                            OutlinedButton(
+                                onClick = onDismissCrashLog,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            ) {
+                                Text("Dismiss")
+                            }
+                        }
+                    }
+                }
             }
 
             // Live Shard Status Card

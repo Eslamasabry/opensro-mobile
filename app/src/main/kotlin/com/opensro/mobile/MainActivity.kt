@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                         onSelectServer = controller::selectServer,
                         onSignIn = controller::login,
                         onLaunch3DMode = ::launch3DPlayMode,
+                        onDismissCrashLog = controller::dismissCrashLog,
                     )
                     AppScreen.CHARACTER_SELECT -> CharacterSelectScreen(
                         uiState = uiState,

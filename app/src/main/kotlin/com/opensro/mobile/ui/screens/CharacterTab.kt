@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -86,7 +86,7 @@ fun CharacterTab(worldState: WorldState) {
 
         if (section == 0) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(worldState.inventory, key = { it.slot }) { item ->
+                itemsIndexed(worldState.inventory, key = { idx, item -> "${item.slot}_$idx" }) { _, item ->
                     val slotTag = if (item.slot < worldState.equipmentCount) "Worn #${item.slot}" else "Bag #${item.slot - worldState.equipmentCount + 1}"
                     Card(
                         colors = CardDefaults.cardColors(containerColor = SroColors.Surface),
@@ -129,7 +129,7 @@ fun CharacterTab(worldState: WorldState) {
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(worldState.skills, key = { it.id }) { skill ->
+                itemsIndexed(worldState.skills, key = { idx, skill -> "${skill.id}_$idx" }) { _, skill ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = SroColors.Surface),
                         border = BorderStroke(1.dp, SroColors.Border),
