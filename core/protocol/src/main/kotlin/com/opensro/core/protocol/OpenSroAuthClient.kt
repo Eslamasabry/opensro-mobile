@@ -270,6 +270,8 @@ class OpenSroAuthClient(
             val cookieStore = InMemoryCookieJar()
             return OkHttpClient.Builder()
                 .cookieJar(cookieStore)
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
                 .build()
         }
 

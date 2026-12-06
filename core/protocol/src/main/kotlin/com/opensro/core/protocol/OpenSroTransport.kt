@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,7 +65,9 @@ class OpenSroTransport(
     private val connectionEpoch = AtomicInteger(0)
     private val manualDisconnect = AtomicBoolean(false)
 
+    private var inboundChannel: Channel<ByteArray>? = null
     private var connectJob: Job? = null
+    private var actorJob: Job? = null
     private var heartbeatJob: Job? = null
 
     fun connect(
@@ -76,7 +79,9 @@ class OpenSroTransport(
         manualDisconnect.set(false)
         closeSocketOnly()
         connectJob?.cancel()
+        actorJob?.cancel()
         heartbeatJob?.cancel()
+        inboundChannel?.close()
 
         activeSession = session
         activeCharacter = characterName
@@ -98,7 +103,9 @@ class OpenSroTransport(
         manualDisconnect.set(false)
         closeSocketOnly()
         connectJob?.cancel()
+        actorJob?.cancel()
         heartbeatJob?.cancel()
+        inboundChannel?.close()
         openConnection(epoch, isResume = true)
         return true
     }
@@ -107,7 +114,10 @@ class OpenSroTransport(
         connectionEpoch.incrementAndGet()
         manualDisconnect.set(true)
         connectJob?.cancel()
+        actorJob?.cancel()
         heartbeatJob?.cancel()
+        inboundChannel?.close()
+        inboundChannel = null
         val ws = webSocket
         webSocket = null
         if (ws != null) {
@@ -136,10 +146,23 @@ class OpenSroTransport(
 
     private fun openConnection(epoch: Int, isResume: Boolean) {
         val session = activeSession ?: return
+        val channel = Channel<ByteArray>(Channel.UNLIMITED)
+        inboundChannel = channel
+
         setPhase(
             if (isResume) TransportPhase.RECONNECTING else TransportPhase.CONNECTING_TRANSPORT,
             if (isResume) "Resuming session for $activeCharacter..." else "Minting transport ticket...",
         )
+
+        // Single-consumer sequential actor preserves strict FIFO packet ordering even
+        // while suspending on HTTP reference fetches or EnterWorld token minting.
+        actorJob = scope.launch {
+            for (rawBytes in channel) {
+                if (!isActive || epoch != connectionEpoch.get()) break
+                handleBinaryMessage(epoch, rawBytes)
+            }
+        }
+
         connectJob = scope.launch {
             try {
                 val admission = authClient.mintTransportToken(session)
@@ -166,7 +189,7 @@ class OpenSroTransport(
 
                     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                         if (epoch != connectionEpoch.get()) return
-                        handleBinaryMessage(epoch, bytes.toByteArray())
+                        channel.trySend(bytes.toByteArray())
                     }
 
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -175,6 +198,7 @@ class OpenSroTransport(
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         if (epoch != connectionEpoch.get()) return
+                        channel.close()
                         heartbeatJob?.cancel()
                         if (!manualDisconnect.get()) {
                             setPhase(TransportPhase.DISCONNECTED, "Closed ($code): $reason")
@@ -189,6 +213,7 @@ class OpenSroTransport(
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         if (epoch != connectionEpoch.get()) return
+                        channel.close()
                         heartbeatJob?.cancel()
                         if (!manualDisconnect.get()) {
                             val msg = t.message ?: "WebSocket connection failed"
@@ -205,6 +230,7 @@ class OpenSroTransport(
 
                 webSocket = httpClient.newWebSocket(wsRequest, listener)
             } catch (t: Throwable) {
+                channel.close()
                 if (epoch == connectionEpoch.get() && !manualDisconnect.get()) {
                     val msg = t.message ?: "Connection failed"
                     setPhase(TransportPhase.DISCONNECTED, msg)
@@ -219,7 +245,7 @@ class OpenSroTransport(
         }
     }
 
-    private fun handleBinaryMessage(epoch: Int, bytes: ByteArray) {
+    private suspend fun handleBinaryMessage(epoch: Int, bytes: ByteArray) {
         val frame = try {
             TransportCodec.decodeFrame(bytes)
         } catch (t: Throwable) {
@@ -252,44 +278,42 @@ class OpenSroTransport(
             Opcodes.OP_ENTER_WORLD_RESULT -> handleEnterWorldResult(epoch, frame.payload)
             Opcodes.OP_STRUCTURED_SIDECAR,
             Opcodes.OP_PREDICTED_MOVE_RESULT,
-            -> Unit // Control extension sidecars not needed in Phase 1
+            -> Unit
             else -> handleWorldFrame(frame)
         }
     }
 
-    private fun handleWelcome(epoch: Int, payload: ByteArray) {
+    private suspend fun handleWelcome(epoch: Int, payload: ByteArray) {
         val welcome = TransportCodec.decodeWelcome(payload)
         resumeToken = welcome.resumeToken
         sendFrame(Opcodes.OP_TRANSPORT_REPORT, TransportCodec.encodeTransportReport(0).payload)
         startHeartbeat(epoch)
 
         setPhase(TransportPhase.ENTERING_WORLD, "Entering world as $activeCharacter...")
-        scope.launch {
-            try {
-                val session = activeSession ?: return@launch
-                val token = authClient.mintEnterWorldToken(session, activeCharacter)
-                if (epoch != connectionEpoch.get() || !isActive) return@launch
-                val enterFrame = TransportCodec.encodeEnterWorld(
-                    division = session.divisionId,
-                    character = activeCharacter,
-                    admissionToken = token,
+        try {
+            val session = activeSession ?: return
+            val token = authClient.mintEnterWorldToken(session, activeCharacter)
+            if (epoch != connectionEpoch.get()) return
+            val enterFrame = TransportCodec.encodeEnterWorld(
+                division = session.divisionId,
+                character = activeCharacter,
+                admissionToken = token,
+            )
+            sendFrame(enterFrame.opcode, enterFrame.payload)
+        } catch (t: Throwable) {
+            if (epoch == connectionEpoch.get()) {
+                _events.tryEmit(
+                    ProtocolEvent.Disconnected(
+                        reason = t.message ?: "EnterWorld admission rejected",
+                        canResume = false,
+                    ),
                 )
-                sendFrame(enterFrame.opcode, enterFrame.payload)
-            } catch (t: Throwable) {
-                if (epoch == connectionEpoch.get()) {
-                    _events.tryEmit(
-                        ProtocolEvent.Disconnected(
-                            reason = t.message ?: "EnterWorld admission rejected",
-                            canResume = false,
-                        ),
-                    )
-                    closeSocketOnly()
-                }
+                closeSocketOnly()
             }
         }
     }
 
-    private fun handleEnterWorldResult(epoch: Int, payload: ByteArray) {
+    private suspend fun handleEnterWorldResult(epoch: Int, payload: ByteArray) {
         when (val result = TransportCodec.decodeEnterWorldResult(payload)) {
             is EnterWorldResult.Rejected -> {
                 _events.tryEmit(
@@ -305,30 +329,27 @@ class OpenSroTransport(
                 val bootstrapDto = wrapper.bootstrap
                     ?: throw ProtocolDecodeException("EnterWorld JSON missing bootstrap")
 
-                if (wrapper.v == 2 && wrapper.references != null && bootstrapDto.refObjSnapshot == null) {
+                if (wrapper.v == 2 && wrapper.references != null) {
                     setPhase(TransportPhase.LOADING_REFERENCES, "Downloading world references...")
                     val session = activeSession ?: return
-                    val refDescriptor = wrapper.references
-                    scope.launch {
-                        try {
-                            val refsJson = authClient.fetchReferencesJson(
-                                transportUrl = session.transportUrl,
-                                descriptor = refDescriptor,
-                                cacheDir = cacheDirectory,
+                    try {
+                        val refsJson = authClient.fetchReferencesJson(
+                            transportUrl = session.transportUrl,
+                            descriptor = wrapper.references,
+                            cacheDir = cacheDirectory,
+                        )
+                        if (epoch != connectionEpoch.get()) return
+                        val externalRefs = WorldPacketDecoders.parseWorldReferences(refsJson)
+                        applyBootstrap(bootstrapDto, externalRefs)
+                    } catch (t: Throwable) {
+                        if (epoch == connectionEpoch.get()) {
+                            _events.tryEmit(
+                                ProtocolEvent.Disconnected(
+                                    reason = "References load failed: ${t.message}",
+                                    canResume = false,
+                                ),
                             )
-                            if (epoch != connectionEpoch.get() || !isActive) return@launch
-                            val externalRefs = WorldPacketDecoders.parseWorldReferences(refsJson)
-                            applyBootstrap(bootstrapDto, externalRefs)
-                        } catch (t: Throwable) {
-                            if (epoch == connectionEpoch.get()) {
-                                _events.tryEmit(
-                                    ProtocolEvent.Disconnected(
-                                        reason = "References load failed: ${t.message}",
-                                        canResume = false,
-                                    ),
-                                )
-                                closeSocketOnly()
-                            }
+                            closeSocketOnly()
                         }
                     }
                 } else {

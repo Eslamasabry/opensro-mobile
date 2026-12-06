@@ -138,4 +138,38 @@ class WorldPacketDecodersTest {
         assertEquals(1_234_567L, pts.gold)
         assertTrue(pts.notify)
     }
+
+    @Test
+    fun `reference registry merges external references with non-null bootstrap delta rows`() {
+        val registry = WorldReferenceRegistry()
+        val external = WorldReferencesDto(
+            refObjSnapshot = listOf(
+                RefObjDto(refObjId = 1954, kind = "monster", name = "Mangyang", level = 1),
+            ),
+            refItemSnapshot = listOf(
+                RefItemDto(refObjId = 1, typeFlags = 0x2EC, name = "Gold"),
+            ),
+            refSkillSnapshot = listOf(
+                RefSkillDto(id = 10, name = "Basic Attack"),
+            ),
+        )
+        registry.installFrom(
+            refObjs = listOf(
+                RefObjDto(refObjId = 9001, kind = "monster", name = "Event Mob", level = 15),
+            ),
+            refItems = listOf(
+                RefItemDto(refObjId = 2, typeFlags = 0x6C, name = "Special Potion"),
+            ),
+            refSkills = listOf(
+                RefSkillDto(id = 20, name = "Delta Skill"),
+            ),
+            externalRefs = external,
+        )
+        assertEquals("Mangyang", registry.objects[1954]?.name)
+        assertEquals("Event Mob", registry.objects[9001]?.name)
+        assertEquals("Gold", registry.items[1]?.name)
+        assertEquals("Special Potion", registry.items[2]?.name)
+        assertEquals("Basic Attack", registry.skills[10]?.name)
+        assertEquals("Delta Skill", registry.skills[20]?.name)
+    }
 }
