@@ -9317,8 +9317,14 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   let started = 0; f.Hunt.start = () => { started++; f.Hunt.running = true; };
   f.WalkBack.active = { destination: { regionId: 1, x: 3000, y: 0, z: 100 }, resume: true, label: 'the hunting spot' };
   f.Hunt.running = false;
+  f.World.me = () => ({ hpPct: 95, mpPct: 100 });
+  f.WalkBack.tick = () => {}; // the fake walk has no route; only the defence decision is under test
   f.Controller.tick();
-  assert.equal(f.WalkBack.active, null, 'walk paused');
+  assert.ok(f.WalkBack.active, 'healthy: keeps walking, ignores the attacker');
+  assert.equal(started, 0);
+  f.World.me = () => ({ hpPct: 60, mpPct: 100 });
+  f.Controller.tick();
+  assert.equal(f.WalkBack.active, null, 'in danger: walk paused');
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });

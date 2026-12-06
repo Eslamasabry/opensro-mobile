@@ -6509,6 +6509,7 @@ const RouteCheck = {
     return job;
   },
   release() {
+    clearTimeout(this.idleTimer); this.idleTimer = null;
     this.regions.clear();
     this.worker?.terminate(); this.worker = null;
   },
@@ -6542,7 +6543,14 @@ const RouteCheck = {
       Log.info('Route check (beta): ' + (result ? 'the corridor walks on the game map' : 'no corridor walks on the game map') +
         (left ? '; ' + left + ' step' + (left === 1 ? '' : 's') + ' left out' : '') + (unknown ? '; ' + unknown + ' without collision data' : '') + '.');
       return result;
-    } finally { this.message = ''; this.release(); }
+    } finally {
+      this.message = '';
+      // Mobile fork: keep the collision worker and the loaded regions warm between walks. Releasing them after every
+      // check made each walk start (and every restart after an interruption) reload region collision: 5-6 s standing
+      // still on a phone. They are freed after two quiet minutes instead (CHECK_REGIONS still caps the regions kept).
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.release(), 120000);
+    }
   },
   // true walks, false is blocked, null is unknown (no collision for that region): an unknown edge is walked as before.
   async edge(graph, u, v) {
@@ -12262,21 +12270,35 @@ const Controller = {
       // visit owns the character like a town trip does.
       this.guard('Quest', () => Quest.observe());
       if (Quest.trip) { Quest.tick(); this.mode = 'quest'; return; }
-      // Mobile fork: fight back during a walk-back. The walk never attacks, so aggressive monsters on the way follow
-      // and keep hitting (live: two deaths, a train of monsters on arrival). When hit within 3 s by a live monster
-      // nearby, stop walking and hunt: attackers are always eligible targets, and with nothing left in range the
-      // hunt walks back to the spot by itself.
-      if (WalkBack.active && !Travel.active && !Hunt.running && World.inWorld() && !World.isDead()) {
+      // Mobile fork: fight back during a walk-back only when in danger (sBot: the walk ignores monsters otherwise).
+      // The walk never attacks, so a pack can follow and kill (live: two deaths); but fighting every low-level monster
+      // on the way stalled the walk (live: 2.2 km for minutes). So: HP under 70% and a live monster hit us within 3 s.
+      const freshAttacker = () => {
         const sim = World.simNow(), p = World.pose();
-        if (sim !== null && p) for (const [gid, at] of World.attackers) {
+        if (sim === null || !p) return null;
+        for (const [gid, at] of World.attackers) {
           const e = World.ents.get(gid);
-          if (!e || !isAttackableMob(e) || sim - at >= 3000 || dist2D(p, e) > 250) continue;
-          Log.info('Attacked on the way (' + (e.name || 'monster') + '): fighting back before walking on.');
+          if (e && isAttackableMob(e) && sim - at < 3000 && dist2D(p, e) <= 250) return e;
+        }
+        return null;
+      };
+      if (WalkBack.active && !Travel.active && !Hunt.running && World.inWorld() && !World.isDead() && (World.me()?.hpPct ?? 100) < 70) {
+        const e = freshAttacker();
+        if (e) {
+          Log.info('Attacked on the way (' + (e.name || 'monster') + ', HP ' + Math.round(World.me().hpPct) + '%): fighting back before walking on.');
           WalkBack.cancel('', false);
           Hunt.start();
           Hunt.defending = true; // buffs wait until the hunting spot (BuffGear.begin)
-          break;
         }
+      }
+      // The defence is over as soon as nothing is attacking and no target is left: walk on at once.
+      if (Hunt.defending && Hunt.running && !Hunt.targetGid && !freshAttacker() && !Town.trip) {
+        const c = Hunt.cfg().center, p = World.pose();
+        if (c && p && dist2D(p, c) > Hunt.cfg().radius) {
+          Hunt.running = false; Hunt.state = 'idle';
+          Log.info('Attackers gone: walking on to the hunting spot.');
+          WalkBack.start(true);
+        } else Hunt.defending = false;
       }
       // Mobile fork: a teleport/ferry Travel planned for the hunting spot can stay active after the character reached the
       // spot on foot (seen live: 10 minutes at the spot, Travel "walking to the teleporter", Hunt.tick never ran because

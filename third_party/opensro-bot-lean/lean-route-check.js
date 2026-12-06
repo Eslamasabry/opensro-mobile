@@ -74,6 +74,7 @@ const RouteCheck = {
     return job;
   },
   release() {
+    clearTimeout(this.idleTimer); this.idleTimer = null;
     this.regions.clear();
     this.worker?.terminate(); this.worker = null;
   },
@@ -107,7 +108,14 @@ const RouteCheck = {
       Log.info('Route check (beta): ' + (result ? 'the corridor walks on the game map' : 'no corridor walks on the game map') +
         (left ? '; ' + left + ' step' + (left === 1 ? '' : 's') + ' left out' : '') + (unknown ? '; ' + unknown + ' without collision data' : '') + '.');
       return result;
-    } finally { this.message = ''; this.release(); }
+    } finally {
+      this.message = '';
+      // Mobile fork: keep the collision worker and the loaded regions warm between walks. Releasing them after every
+      // check made each walk start (and every restart after an interruption) reload region collision: 5-6 s standing
+      // still on a phone. They are freed after two quiet minutes instead (CHECK_REGIONS still caps the regions kept).
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.release(), 120000);
+    }
   },
   // true walks, false is blocked, null is unknown (no collision for that region): an unknown edge is walked as before.
   async edge(graph, u, v) {

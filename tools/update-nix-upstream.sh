@@ -17,6 +17,7 @@ PROTECTED=(
   lean-mobile.css           # ours only: mobile sheet styles
   lean-controller.js        # Start during gear review restores gear, then starts
   lean-buff-gear.js         # mobile: outside weapon moves auto-restore; logs the move
+  lean-route-check.js       # keep collision worker warm between walks
   build-lean.py             # includes lean-goldfarm.js; inlines lean-mobile.css as MOBILE_CSS
   MOBILE_FORK.md UPSTREAM_REV
 )
