@@ -32,6 +32,11 @@ const World = {
     if (Number.isFinite(clock)) this.simOffset = clock - now();
   },
 
+  // Mobile fork: the simulation time from the current clients' structured snapshot (see core-hook.js).
+  onSimTime(timeMs) {
+    if (Number.isFinite(timeMs)) this.simOffset = timeMs - now();
+  },
+
   simNow() {
     return this.simOffset === null ? null : now() + this.simOffset;
   },

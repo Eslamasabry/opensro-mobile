@@ -780,7 +780,11 @@ function onSimulationMessage(event) {
     const isSnapshot = d.kind === 'snapshot'
       || (d.kind === undefined && d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32);
     if (isSnapshot) {
-      World.onSnapshot(d.buffer);
+      // Mobile fork: current clients post { kind: 'snapshot', snapshot: { timeMs, ... }, clock } instead of the old
+      // 32-byte buffer. Without this the simulation clock stays unknown (World.simNow() === null), so a cast with no
+      // results never expires, World.isCasting() stays true, and buff-gear swaps hang until their timeout.
+      if (d.snapshot && Number.isFinite(d.snapshot.timeMs)) World.onSimTime(d.snapshot.timeMs);
+      else World.onSnapshot(d.buffer);
     } else if (d.kind === 'world' && d.batch) {
       World.applyBatch(d.batch);
     } else if (d.kind === 'session' && d.state) {
@@ -864,6 +868,11 @@ const World = {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) return;
     const clock = new DataView(buffer).getFloat64(8, true);
     if (Number.isFinite(clock)) this.simOffset = clock - now();
+  },
+
+  // Mobile fork: the simulation time from the current clients' structured snapshot (see core-hook.js).
+  onSimTime(timeMs) {
+    if (Number.isFinite(timeMs)) this.simOffset = timeMs - now();
   },
 
   simNow() {

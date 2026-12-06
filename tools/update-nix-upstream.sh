@@ -16,6 +16,9 @@ PROTECTED=(
   lean-ui.js                # UI.toast records UI.lastToast; mobile mode (steppers, no drag, compact)
   lean-mobile.css           # ours only: mobile sheet styles
   lean-controller.js        # Start during gear review restores gear, then starts
+  core-hook.js              # simulation clock from structured snapshot
+  core-world.js             # World.onSimTime
+  lean-buff-gear.js         # mobile: outside weapon moves auto-restore; logs the move
   build-lean.py             # includes lean-goldfarm.js; inlines lean-mobile.css as MOBILE_CSS
   MOBILE_FORK.md UPSTREAM_REV
 )

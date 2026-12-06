@@ -9294,6 +9294,16 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
   assert.equal(f.BuffGear.startAfterRestore, false);
 });
+test('mobile fork: the simulation clock from the structured snapshot lets a result-less cast expire', () => {
+  const f = buffGearFixture(), me = f.World.localGid();
+  f.World.simOffset = null; // what the current client looked like before the fix: no 32-byte snapshot buffer
+  f.World.gp.casts = [{ caster: me, skill: 10234, results: [], receivedAtMs: 63088 }];
+  assert.equal(f.World.simNow(), null);
+  assert.equal(f.World.isCasting(), true, 'without a clock the cast never expires');
+  f.World.onSimTime(63088 + 7000);
+  assert.notEqual(f.World.simNow(), null);
+  assert.equal(f.World.isCasting(), false, 'with the clock it expires after 6 s');
+});
 test('a weapon move from the game during a buff swap stops for review on desktop', () => {
   const f = buffGearFixture();
   assert.equal(f.BuffGear.tick(), true, 'a buff swap is under way');
