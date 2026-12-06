@@ -13,6 +13,7 @@ PROTECTED=(
   lean-navdata-index.js     # NAVDATA_BASE -> /__opensro_mobile__/navdata-lean/
   lean-boot.js              # skip Updates.start() in app; expose SROLean.goldFarm
   core-hunt.js              # refuse to start hunt in town without a spot
+  lean-ui.js                # UI.toast records UI.lastToast for the app
   build-lean.py             # includes lean-goldfarm.js in the bundle
   MOBILE_FORK.md UPSTREAM_REV
 )

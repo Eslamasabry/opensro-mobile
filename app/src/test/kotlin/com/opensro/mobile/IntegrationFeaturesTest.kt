@@ -39,6 +39,8 @@ class IntegrationFeaturesTest {
         val decoded = JSONTokener(injection.substring(start, end)).nextValue() as String
         assertTrue(decoded.startsWith(source))
         assertTrue(source.contains("mobile: { toggle:"), "fork must expose the mobile API")
+        assertTrue(source.contains("lastToast: () => UI.lastToast"), "fork must expose NIX toasts to the app")
+        assertTrue(source.contains("this.lastToast = { seq:"), "UI.toast must record the last toast")
     }
 
     @Test
@@ -65,6 +67,18 @@ class IntegrationFeaturesTest {
         assertEquals(300, t.kills)
         assertEquals(BigInteger.valueOf(5_000_000), t.perHour(t.sessionGold)) // 2.5M in 30 min
         assertEquals(600, t.killsPerHour())
+    }
+
+    @Test
+    fun telemetryCarriesLatestNixToast() {
+        val inner = """{"loaded":true,"status":{"inWorld":true},"session":{},"toast":{"seq":3,"message":"Standing in town — pick a hunting spot in Farm or Map first.","level":"warn"}}"""
+        val t = assertNotNull(BotTelemetry.parse(JSONObject.quote(inner)))
+        assertEquals(3, t.toastSeq)
+        assertEquals("warn", t.toastLevel)
+        assertTrue(t.toastMessage.contains("hunting spot"))
+        val none = assertNotNull(BotTelemetry.parse(JSONObject.quote("""{"loaded":true,"status":{},"session":{},"toast":null}""")))
+        assertEquals(0, none.toastSeq)
+        assertEquals("", none.toastMessage)
     }
 
     @Test

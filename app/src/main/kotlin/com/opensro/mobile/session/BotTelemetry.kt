@@ -28,6 +28,10 @@ data class BotTelemetry(
     val deaths: Int = 0,
     val items: Int = 0,
     val sox: Int = 0,
+    /** Latest NIX toast (its own panel messages, e.g. why Start was refused); seq increases per toast. */
+    val toastSeq: Int = 0,
+    val toastMessage: String = "",
+    val toastLevel: String = "",
     val capturedAtMs: Long = System.currentTimeMillis(),
 ) {
     val isDead: Boolean get() = stateText.equals("Dead", ignoreCase = true)
@@ -48,9 +52,10 @@ var s={};try{s=L.goldFarm?L.goldFarm.status():{};}catch(e){}
 var ss=(L.stats&&L.stats.session)||{};
 var me=null;try{me=(L.world&&L.world.inWorld&&L.world.inWorld()&&L.world.me)?L.world.me():null;}catch(e){}
 var run=!!s.running;try{if(L.mobile)run=!!L.mobile.running();}catch(e){}
+var toast=null;try{toast=(L.mobile&&L.mobile.lastToast)?L.mobile.lastToast():null;}catch(e){}
 return JSON.stringify({loaded:true,version:String(L.version||''),status:s,
 session:{ms:Number(ss.ms||0),xp:String(ss.xp||0),gold:String(ss.gold||0),kills:Number(ss.kills||0),deaths:Number(ss.deaths||0),items:Number(ss.items||0),sox:Number(ss.sox||0)},
-hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mpPct):-1,running:run});
+hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mpPct):-1,running:run,toast:toast});
 }catch(e){return JSON.stringify({loaded:false,error:String(e)});}})()"""
 
         /**
@@ -63,6 +68,7 @@ hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mp
             if (!root.optBoolean("loaded", false)) return BotTelemetry(capturedAtMs = nowMs)
             val status = root.optJSONObject("status") ?: JSONObject()
             val session = root.optJSONObject("session") ?: JSONObject()
+            val toast = root.optJSONObject("toast")
             return BotTelemetry(
                 botLoaded = true,
                 botVersion = root.optString("version"),
@@ -86,6 +92,9 @@ hp:(me&&me.hpPct!=null)?Number(me.hpPct):-1,mp:(me&&me.mpPct!=null)?Number(me.mp
                 deaths = session.optInt("deaths", 0),
                 items = session.optInt("items", 0),
                 sox = session.optInt("sox", 0),
+                toastSeq = toast?.optInt("seq", 0) ?: 0,
+                toastMessage = toast?.optString("message").orEmpty(),
+                toastLevel = toast?.optString("level").orEmpty(),
                 capturedAtMs = nowMs,
             )
         }

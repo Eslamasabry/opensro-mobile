@@ -20486,6 +20486,8 @@ const UI = {
   root: null, body: null, pane: null, status: null, feedback: null,
   current: 'Combat', combatTab: 'Skills', refreshers: [], lastSkillKey: '',
   toast(message, level = 'info', ms = 5000) {
+    // Mobile fork: remembered so the app can show it natively while this window is hidden.
+    this.lastToast = { seq: (this.lastToast?.seq || 0) + 1, message: String(message), level };
     // Tagged so the live feed can tell the bot's own panel messages from what the bot did.
     Log.add(level, message, 'toast');
     if (level === 'warn' || level === 'error' || /^SoX found/.test(message)) this.alertOrb(message);
@@ -23483,7 +23485,7 @@ function boot() {
   Live.begin();
   W.addEventListener('hashchange', () => Live.begin());
   W.SROLean = { version: VERSION, stats: Stats, updates: Updates, diagnostics: Diagnostics, reports: Reports, alchemy: Alchemy, buffGear: BuffGear, world: World, settings: Settings, hunt: Hunt, loot: Loot, speedScroll: SpeedScroll, repairHammer: RepairHammer, resurrect: Resurrect, stall: Stall, quest: Quest, nearby: Nearby,
-    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, goldFarm: GoldFarm, mobile: { toggle: () => { toggleBot(); return botActive(); }, stop: () => { userStop(); return false; }, running: () => botActive(), windowVisible: () => { const h = UI.root?.host; return !!h && !h.hidden && !UI.minimised; }, setWindow: on => { const h = UI.root?.host; if (!h) return false; h.hidden = !on; if (on) UI.minimise(false); UI.fitPanel(); return !h.hidden; } }, stop: stopAll, log: Log };
+    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, goldFarm: GoldFarm, mobile: { toggle: () => { toggleBot(); return botActive(); }, stop: () => { userStop(); return false; }, running: () => botActive(), lastToast: () => UI.lastToast || null, windowVisible: () => { const h = UI.root?.host; return !!h && !h.hidden && !UI.minimised; }, setWindow: on => { const h = UI.root?.host; if (!h) return false; h.hidden = !on; if (on) UI.minimise(false); UI.fitPanel(); return !h.hidden; } }, stop: stopAll, log: Log };
   Log.info('NIX ready. F8 starts/stops; F7 folds; F6 or the × minimises and restores; Shift+F7 hides/shows the window.');
 }
 

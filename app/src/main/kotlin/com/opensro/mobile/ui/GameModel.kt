@@ -124,16 +124,34 @@ class GameModel(
 
     // ---- page lifecycle ----
 
+    // Last NIX toast already shown (-1: baseline not taken yet for this page, so old toasts aren't replayed).
+    private var lastToastSeq = -1
+
     fun onPageStarted() {
+        lastToastSeq = -1
         windowPolicyTicks = 0
         nixWindowVisible = false
     }
 
     fun onTelemetry(t: BotTelemetry?) {
         GameSession.publish(t)
+        surfaceNixToast(t)
         if (t?.botLoaded == true && windowPolicyTicks < WINDOW_POLICY_TICKS) {
             windowPolicyTicks++
             if (settings.nativeBotPanel) applyNixWindow(false) else refreshNixWindowState()
+        }
+    }
+
+    /** NIX explains itself only inside its own window; show its messages natively while that window is hidden. */
+    private fun surfaceNixToast(t: BotTelemetry?) {
+        if (t == null || !t.botLoaded) return
+        if (lastToastSeq < 0 || t.toastSeq < lastToastSeq) {
+            lastToastSeq = t.toastSeq // first sample on this page, or NIX restarted
+            return
+        }
+        if (t.toastSeq > lastToastSeq) {
+            lastToastSeq = t.toastSeq
+            if (!nixWindowVisible && t.toastMessage.isNotBlank()) notify(t.toastMessage)
         }
     }
 

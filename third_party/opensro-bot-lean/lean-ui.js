@@ -19,6 +19,8 @@ const UI = {
   root: null, body: null, pane: null, status: null, feedback: null,
   current: 'Combat', combatTab: 'Skills', refreshers: [], lastSkillKey: '',
   toast(message, level = 'info', ms = 5000) {
+    // Mobile fork: remembered so the app can show it natively while this window is hidden.
+    this.lastToast = { seq: (this.lastToast?.seq || 0) + 1, message: String(message), level };
     // Tagged so the live feed can tell the bot's own panel messages from what the bot did.
     Log.add(level, message, 'toast');
     if (level === 'warn' || level === 'error' || /^SoX found/.test(message)) this.alertOrb(message);

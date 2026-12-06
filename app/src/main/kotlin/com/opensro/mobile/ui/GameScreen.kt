@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -115,7 +116,13 @@ fun GameScreen(
     LaunchedEffect(model.message) {
         val text = model.message ?: return@LaunchedEffect
         model.message = null
-        snackbar.showSnackbar(text)
+        // NIX refuses to hunt in town without a spot: offer a shortcut to the spot finder.
+        val needsSpot = text.contains("hunting spot", ignoreCase = true)
+        val result = snackbar.showSnackbar(text, actionLabel = if (needsSpot) "Pick spot" else null, withDismissAction = needsSpot)
+        if (result == SnackbarResult.ActionPerformed) {
+            model.panelPage = PanelPage.FARM
+            model.panelOpen = true
+        }
     }
 
     // Auto-retry failed page loads with backoff.
