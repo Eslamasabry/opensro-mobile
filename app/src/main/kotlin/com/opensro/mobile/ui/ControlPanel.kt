@@ -601,6 +601,10 @@ private fun SystemPage(model: GameModel) {
         SwitchRow("Auto-recover", "Restart the game view after a crash and retry when loading fails", s.autoRecover) {
             model.updateSettings(s.copy(autoRecover = it))
         }
+        GroupDivider()
+        SwitchRow("Debugging access", "Lets a computer paired via USB or Wireless debugging read the game page and NIX's log", s.webDebugging) {
+            model.updateSettings(s.copy(webDebugging = it))
+        }
     }
 
     val d = model.diagnostics

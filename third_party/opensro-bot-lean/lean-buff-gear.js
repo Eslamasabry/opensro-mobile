@@ -154,9 +154,14 @@ const BuffGear = {
     this.started = true;
     Hook.observers.push(command => {
       if (command.kind !== 'gameplay' || command.command?.kind !== 'inventory-move') return;
-      const worn = [command.command.source, command.command.destination].some(slot => slot === 6 || slot === 7);
+      const move = command.command, worn = [move.source, move.destination].some(slot => slot === 6 || slot === 7);
+      // Mobile fork: say exactly what moved, so a stray tap or a client feature can be told apart in the log.
+      if (this.run && worn) Log.warn('Equipment move from the game during buff swaps: slot ' + move.source + ' to ' + move.destination + (move.activation ? ' (item activation)' : '') + '.');
       // The player changes weapon or off-hand: what they wear is their choice, so a swap under way stops for them to review.
-      if (this.run) return worn ? this.fail('Manual equipment move interrupted buff swaps.') : this.interrupt('Manual item move interrupted buff swaps.');
+      // Mobile fork: on a touchscreen these are mostly stray taps on the game's inventory (tap-to-select, then the next tap
+      // moves) while the bot runs unattended, so the combat gear goes back on by itself and hunting continues.
+      if (this.run) return worn && !UI.mobile ? this.fail('Manual equipment move interrupted buff swaps.')
+        : this.interrupt(worn ? 'An equipment move from the game interrupted buff swaps.' : 'Manual item move interrupted buff swaps.');
       if (!this.recovery && worn) this.setMark(null);
     });
     bus.on('levelup', () => this.bad.clear()); // a weapon refused for its level may fit now

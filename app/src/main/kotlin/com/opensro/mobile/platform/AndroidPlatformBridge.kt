@@ -78,6 +78,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             showStatusPill = prefs.getBoolean(KEY_STATUS_PILL, false),
             nativeBotPanel = prefs.getBoolean(KEY_NATIVE_BOT_PANEL, true),
             pictureInPicture = prefs.getBoolean(KEY_PIP, true),
+            webDebugging = prefs.getBoolean(KEY_WEB_DEBUGGING, true),
             liveNotification = prefs.getBoolean(KEY_LIVE_NOTIFICATION, true),
             autoRecover = prefs.getBoolean(KEY_AUTO_RECOVER, true),
             controlScale = prefs.getFloat(KEY_CONTROL_SCALE, 1.0f).coerceIn(0.8f, 1.5f),
@@ -101,6 +102,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_STATUS_PILL, settings.showStatusPill)
             .putBoolean(KEY_NATIVE_BOT_PANEL, settings.nativeBotPanel)
             .putBoolean(KEY_PIP, settings.pictureInPicture)
+            .putBoolean(KEY_WEB_DEBUGGING, settings.webDebugging)
             .putBoolean(KEY_LIVE_NOTIFICATION, settings.liveNotification)
             .putBoolean(KEY_AUTO_RECOVER, settings.autoRecover)
             .putFloat(KEY_CONTROL_SCALE, settings.clampedScale())
@@ -124,6 +126,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         const val KEY_STATUS_PILL = "status_pill"
         const val KEY_NATIVE_BOT_PANEL = "native_bot_panel"
         const val KEY_PIP = "picture_in_picture"
+        const val KEY_WEB_DEBUGGING = "web_debugging"
         const val KEY_LIVE_NOTIFICATION = "live_notification"
         const val KEY_AUTO_RECOVER = "auto_recover"
         const val KEY_CONTROL_SCALE = "control_scale"

@@ -292,6 +292,11 @@ class RealGameActivity : ComponentActivity() {
 
         if (prev == null || prev.immersiveMode != settings.immersiveMode) applySystemBars(settings)
 
+        if (prev == null || prev.webDebugging != settings.webDebugging) {
+            // Only reachable through an adb connection the user has paired; off = no inspection at all.
+            runCatching { android.webkit.WebView.setWebContentsDebuggingEnabled(settings.webDebugging) }
+        }
+
         if (prev == null || prev.pictureInPicture != settings.pictureInPicture) {
             lastPipEligible = null
             updatePipParams()

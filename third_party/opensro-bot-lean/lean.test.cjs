@@ -9294,6 +9294,31 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
   assert.equal(f.BuffGear.startAfterRestore, false);
 });
+test('a weapon move from the game during a buff swap stops for review on desktop', () => {
+  const f = buffGearFixture();
+  assert.equal(f.BuffGear.tick(), true, 'a buff swap is under way');
+  f.Hook.observers.forEach(fn => fn({ kind: 'gameplay', command: { kind: 'inventory-move', source: 15, destination: 6, quantity: 0 } }));
+  assert.equal(f.BuffGear.run, null);
+  assert.equal(f.BuffGear.autoRestore, false, 'desktop: the player reviews their gear');
+  assert.equal(f.Hunt.running, false);
+  assert.ok(f.notices.some(n => /Manual equipment move interrupted buff swaps/.test(n)));
+});
+test('mobile fork: a weapon move from the game during a buff swap restores combat gear by itself and keeps hunting', () => {
+  const f = buffGearFixture();
+  f.UI.mobile = true;
+  const home = JSON.stringify(f.BuffGear.setup());
+  assert.equal(f.BuffGear.tick(), true, 'a buff swap is under way');
+  f.Hook.observers.forEach(fn => fn({ kind: 'gameplay', command: { kind: 'inventory-move', source: 15, destination: 6, quantity: 0, activation: true } }));
+  assert.equal(f.BuffGear.run, null, 'the swap stops');
+  assert.ok(f.BuffGear.recovery && f.BuffGear.autoRestore, 'combat gear is queued to go back on by itself');
+  assert.equal(f.Hunt.running, true, 'hunting continues');
+  assert.match(f.BuffGear.message, /goes back on by itself/);
+  f.BuffGear.resume();
+  assert.ok(f.BuffGear.run?.restoring, 'the automatic restore starts');
+  f.drive();
+  assert.equal(f.BuffGear.recovery, null);
+  assert.equal(JSON.stringify(f.BuffGear.setup()), home, 'the combat weapon and shield are back');
+});
 test('mobile fork: a gear review that cannot restore yet still refuses Start and says why', () => {
   const f = buffGearFixture();
   f.Hunt.running = false; f.BuffGear.run = null; f.BuffGear.recovery = f.BuffGear.setup(); f.BuffGear.autoRestore = false;
