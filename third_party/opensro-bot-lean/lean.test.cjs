@@ -9294,6 +9294,54 @@ test('hunting restarts at the walk-back end even while combat gear waits to rest
   assert.equal(f.Hunt.running, true, 'and hunting starts once it is');
   assert.equal(f.BuffGear.startAfterRestore, false);
 });
+test('mobile fork: weapon-only required items count as the weapon a buff needs (cleric Deity on a warrior)', () => {
+  const f = buffGearFixture(), BG = f.BuffGear;
+  // Body Deity, as the game publishes it: the cleric staff (15) as a required item, not in weaponKinds.
+  f.World.catalog.set(20, { ...f.World.catalog.get(20), admit: { weaponKinds: [15, 255], reqi: { all: false, pairs: [[6, 15]] } } });
+  assert.equal(JSON.stringify(BG.need(20)), '[15]');
+  assert.equal(BG.mismatch(20), true, 'the two-handed sword worn is not the staff');
+  f.Settings.profile.macro.buffSwap = true; f.Settings.profile.macro.buffAuto = true;
+  assert.equal(BG.owns({ id: 20, group: 20, enabled: true, mode: 'hunt' }), true, 'so the gear cycle casts it with the staff');
+  // Iron Skin: any warrior weapon; the worn two-handed sword is one.
+  f.World.catalog.set(30, { ...f.World.catalog.get(30), admit: { weaponKinds: [255, 255], reqi: { all: false, pairs: [[6, 7], [6, 8], [6, 9]] } } });
+  assert.equal(JSON.stringify(BG.need(30)), '[7,8,9]');
+  assert.equal(BG.mismatch(30), false);
+  // A required item that is not a weapon stays the server's call.
+  f.World.catalog.set(30, { ...f.World.catalog.get(30), admit: { weaponKinds: [255, 255], reqi: { all: false, pairs: [[4, 1]] } } });
+  assert.equal(BG.need(30), null);
+});
+test('mobile fork: no buff swap right after entering the world; a refused automatic weapon is retried later', () => {
+  const f = buffGearFixture(), BG = f.BuffGear;
+  f.advance(5000);
+  f.bus.emit('reset');
+  assert.equal(BG.begin(), false, 'the game is still settling');
+  assert.match(BG.waiting, /still loading/);
+  const entered = BG.enteredAt;
+  assert.ok(entered >= 5000, 'counted from the first hunting tick');
+  f.advance(20000);
+  assert.equal(BG.begin(), false, 'still settling 20 s in');
+  BG.bad.add('staff'); BG.badUntil.set('staff', entered + 1000);
+  f.advance(11000);
+  BG.begin();
+  assert.equal(BG.bad.has('staff'), false, 'the refusal expired');
+  assert.doesNotMatch(BG.waiting || '', /still loading/, 'settled after 30 s');
+});
+test('mobile fork: combat-weapon buffs wait for a due staff change, so secondary buffs go first', () => {
+  const f = buffGearFixture(), BG = f.BuffGear, M = f.Settings.profile.macro;
+  M.buffSwap = true; M.buffAuto = true; M.buffSets = [];
+  // 20 needs the staff (worn: two-handed sword); 40 is cast with whatever is worn.
+  f.World.catalog.set(20, { ...f.World.catalog.get(20), admit: { weaponKinds: [15, 255] } });
+  f.World.catalog.set(40, { id: 40, group: 40, name: 'Iron Skin', targetRequired: false, actionMs: 500, durationMs: 45000 });
+  f.World.gp.skills = [20, 40];
+  M.buffs = [{ id: 40, group: 40, enabled: true, mode: 'hunt' }, { id: 20, group: 20, enabled: true, mode: 'hunt' }];
+  const casts = []; f.Combat.cast = id => { casts.push(id); return true; };
+  assert.equal(BG.swapSoon(), true, 'the staff buff is due');
+  assert.equal(f.Combat.buffs(true), false, 'Iron Skin waits for the staff change');
+  assert.equal(casts.length, 0);
+  f.advance(9000);
+  assert.equal(f.Combat.buffs(true), true, 'but not for ever');
+  assert.deepEqual(Array.from(casts), [40]);
+});
 test('mobile fork: no buff swap starts while a monster is attacking', () => {
   const f = buffGearFixture();
   f.World.simOffset = 0;

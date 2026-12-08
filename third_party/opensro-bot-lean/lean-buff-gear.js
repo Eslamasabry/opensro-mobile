@@ -5,9 +5,12 @@ const BUFF_COMBAT_HOLD_MS = 5 * 60000;
 const BUFF_MOVE_TRIES = 3; // the game refuses weapon changes during a cast, so one refused move is tried again
 const BUFF_RETRY_MS = 30000; // combat gear that could not go back on is tried again after this
 const BUFF_SWAP_HOLD_MS = 120000; // no buff swap for this long after the game would not take one
+const BUFF_AUTO_BAD_MS = 2 * 60000; // mobile fork: an automatic weapon the game refused is tried again after this
+const BUFF_ENTER_SETTLE_MS = 30000; // mobile fork: no swaps this soon after hunting first runs in a new world
+const BUFF_PRIMARY_HOLD_MS = 8000; // mobile fork: combat-weapon buffs wait this long at most for a due weapon change
 const BUFF_RUN_BUDGET_MS = 60000; // a weapon change stops starting casts after this and restores the combat gear
 const BuffGear = {
-  run: null, recovery: null, autoRestore: false, message: 'Buff weapon swapping off.', skipped: new Map(), waiting: '', started: false, bad: new Set(), combatHold: 0,
+  run: null, recovery: null, autoRestore: false, message: 'Buff weapon swapping off.', skipped: new Map(), waiting: '', started: false, bad: new Set(), badUntil: new Map(), enteredAt: null, combatHold: 0,
   fits: new Set(), retryAt: 0, swapHold: 0, markOf: null,
   cfg() { return Settings.profile.macro; },
   items() { return World.gp?.inventory || []; },
@@ -37,8 +40,15 @@ const BuffGear = {
   // Skills gated by required items (reqi) are judged by the server on those items instead, so they are left alone.
   need(id) {
     const admit = World.skill(id)?.admit;
-    if (!admit || admit.reqi || !Array.isArray(admit.weaponKinds)) return null;
-    const kinds = admit.weaponKinds.filter(k => k !== 255 && k !== 1);
+    if (!admit || !Array.isArray(admit.weaponKinds)) return null;
+    let kinds = admit.weaponKinds.filter(k => k !== 255 && k !== 1);
+    // Mobile fork: required items that are only weapons ([6, kind] pairs) are weapon types too. Cleric blessings
+    // (Body/Soul Deity) list the cleric staff there; cast with an axe the server refused them (0x300D).
+    if (admit.reqi) {
+      const pairs = Array.isArray(admit.reqi.pairs) ? admit.reqi.pairs : [];
+      if (!pairs.length || pairs.some(p => !Array.isArray(p) || p[0] !== 6 || !(p[1] > 1))) return null;
+      kinds = [...new Set(pairs.map(p => p[1]))];
+    }
     return kinds.length ? kinds : null;
   },
   // The skill needs a weapon type the equipped weapon is not.
@@ -165,6 +175,9 @@ const BuffGear = {
       if (!this.recovery && worn) this.setMark(null);
     });
     bus.on('levelup', () => this.bad.clear()); // a weapon refused for its level may fit now
+    // Mobile fork: the game takes no equipment moves in the first seconds after entering the world; a swap then was
+    // read as a refused weapon and banned the only cleric staff for the whole session.
+    bus.on('reset', () => { this.enteredAt = 0; });
     bus.on('cast', c => {
       const p = this.run?.cast;
       if (p && c.caster === World.localGid() && c.skill === p.id && !c.resultOnly && c.cancelledAtMs === undefined) p.accepted = true;
@@ -181,7 +194,7 @@ const BuffGear = {
     Settings.saveProfile(); UI.draw();
   },
   reset() {
-    this.run = this.recovery = null; this.skipped.clear(); this.bad.clear(); this.fits.clear(); this.combatHold = this.retryAt = this.swapHold = 0; this.markOf = null;
+    this.run = this.recovery = null; this.skipped.clear(); this.bad.clear(); this.badUntil.clear(); this.fits.clear(); this.combatHold = this.retryAt = this.swapHold = 0; this.markOf = null;
     this.message = 'Buff gear reset. Check equipped weapons after reconnecting.';
   },
   // Dying, changing world, losing the connection, an open window or a click in the game mid-swap is not a failure:
@@ -306,6 +319,13 @@ const BuffGear = {
   },
   begin() {
     if (!Hunt.running || this.blocked()) return false;
+    // Mobile fork: an automatically chosen weapon the game refused is tried again after a while (it may have been the
+    // moment, not the weapon); and nothing is swapped while the game is still settling after entering the world.
+    for (const [k, until] of this.badUntil) if (now() >= until) { this.bad.delete(k); this.badUntil.delete(k); }
+    // Counted from the first hunting tick in the world: 'reset' comes at the start of loading, and live the game still
+    // refused targets and the staff 19 s after it.
+    if (this.enteredAt === 0) this.enteredAt = now();
+    if (this.enteredAt !== null && now() - this.enteredAt < BUFF_ENTER_SETTLE_MS) { this.waiting = 'Buffs wait: the game is still loading.'; return false; }
     const danger = this.underAttack();
     if (danger) { this.waiting = 'Buffs wait: ' + danger + '.'; return false; }
     // Mobile fork: a fight on the way to the spot is defence only: no weapon swaps and buffs on the road.
@@ -485,7 +505,7 @@ const BuffGear = {
         }
         if (settled && restoring) { this.later(`The game would not move ${what}.`); return true; }
         if (refused && r.queue[0].set.auto && !this.fit(p.from) && (p.destination === 6 || p.destination === 7 && p.from === r.queue[0].set.shield)) {
-          this.bad.add(p.from); r.pending = null; r.tries = 0; r.queue.shift();
+          this.bad.add(p.from); this.badUntil.set(p.from, now() + BUFF_AUTO_BAD_MS); r.pending = null; r.tries = 0; r.queue.shift();
           r.refused = `The game would not equip ${what}; another weapon is tried next time.`; this.message = r.refused + ' Restoring combat gear.';
           return true;
         }
@@ -605,7 +625,18 @@ const BuffGear = {
   },
 };
 const normalBuffs = Combat.buffs;
+// Mobile fork: secondary-weapon buffs go first. While a weapon change for a due buff is about to start, the buffs cast
+// with the combat weapon wait for it (at most BUFF_PRIMARY_HOLD_MS), so they come fresh after the change.
+BuffGear.swapSoon = function () {
+  if (!this.auto() || this.run || now() < this.swapHold || this.underAttack() || this.blocked()) return false;
+  const home = this.home();
+  return this.cfg().buffs.some(b => this.owns(b) && this.due(b, true) && typeof this.autoSet(Combat.resolve(b), home) !== 'string');
+};
 Combat.buffs = function (hunting) {
+  if (hunting && BuffGear.swapSoon()) {
+    BuffGear.primaryHold ??= now();
+    if (now() - BuffGear.primaryHold < BUFF_PRIMARY_HOLD_MS) return false;
+  } else BuffGear.primaryHold = null;
   // Assigned buffs are owned exclusively by the gear cycle, including when off.
   const original = Settings.profile.macro.buffs;
   Settings.profile.macro.buffs = original.filter(b => !b.gearSet && !BuffGear.owns(b));
