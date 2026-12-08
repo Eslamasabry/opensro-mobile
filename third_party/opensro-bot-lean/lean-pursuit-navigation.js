@@ -34,6 +34,20 @@ Navigation.pointStatus = function( pose ) {
 
 /*
 ================
+Navigation.touching
+
+Open terrain, outside every closed outline, only within the wall margin: native
+collision put the character against an object; it can still walk away from it.
+================
+*/
+Navigation.touching = function( pose ) {
+	if ( this.pointStatus( pose ) !== "blocked" ) return false;
+	const p = this.local( pose );
+	return this.open( p.x, p.z ) && !this.inside( p );
+};
+
+/*
+================
 Navigation.setClipQuery
 
 Optional synchronous, read-only client adapter. A missing/unknown reply never
@@ -84,8 +98,10 @@ Pursuit must distinguish an unavailable map from a proven failed search.
 Navigation.query = function( from, to, maxNodes = PURSUIT_NAV.nodes ) {
 	const start = this.pointStatus( from ), end = this.pointStatus( to );
 	if ( start === "unknown" || end === "unknown" ) return { status: "unknown", route: [] };
-	if ( start === "blocked" ) return { status: "invalid-start", route: [] };
-	if ( this.segment( from, to ) ) return { status: "direct", route: [ to ] };
+	// Pressed against a trunk or a corner is not a blocked start: open terrain outside every outline.
+	const touching = start === "blocked" && this.touching( from );
+	if ( start === "blocked" && !touching ) return { status: "invalid-start", route: [] };
+	if ( this.segment( from, to, touching ) ) return { status: "direct", route: [ to ] };
 	const result = {};
 	// Pursuit plans many times a fight: the flat grid alone, never a clipper search.
 	const route = this.plan( from, to, 0, { maxNodes, maxChord: PURSUIT_NAV.chord, result, clip: false } );
@@ -94,7 +110,7 @@ Navigation.query = function( from, to, maxNodes = PURSUIT_NAV.nodes ) {
 	}
 	let previous = from;
 	for ( const point of route ) {
-		if ( !this.segment( previous, point ) ) return { status: "unreachable", route: [], visited: result.visited };
+		if ( !this.segment( previous, point, touching && previous === from ) ) return { status: "unreachable", route: [], visited: result.visited };
 		previous = point;
 	}
 	return { status: "route", route, visited: result.visited };

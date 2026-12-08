@@ -20,6 +20,8 @@ PROTECTED=(
   lean-route-check.js       # keep collision worker warm between walks
   lean-settings.js          # sbotRotation in the default profile
   lean-walkback.js          # smoother walking: lookahead, straight-line skip, no pause
+  lean-navigation.js        # leaving a tree corner is legal (departing touch)
+  lean-pursuit-navigation.js # touching start is not a blocked start
   build-lean.py             # includes lean-goldfarm.js; inlines lean-mobile.css as MOBILE_CSS
   MOBILE_FORK.md UPSTREAM_REV
 )

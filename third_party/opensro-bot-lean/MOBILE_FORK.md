@@ -16,6 +16,7 @@ The app ships the built bundle as `app/src/main/assets/userscripts/nix.user.js`.
 | `lean-boot.js` | Skips `Updates.start()` when `W.__OPENSRO_MOBILE_BOT_LOADED__` is set (the app handles updates); exposes `SROLean.goldFarm` and `SROLean.mobile` (`toggle()`, `stop()`, `running()`, `lastToast()`, `gearReview()`, `gearMessage()`, `restoreGear()`, `acceptGear()`, `enterWorld(name)` (the same session command NIX's reconnect sends), `windowVisible()`, `setWindow(on)`), used by the app's native panel, notification and Quick Settings tile. |
 | `lean-navdata-index.js` | `NAVDATA_BASE = '/__opensro_mobile__/navdata-lean/'`. The app serves `nav*.bin` from its assets at this path. |
 | `core-hunt.js` | Refuses to start hunting in town when no hunting spot is set. |
+| `lean-navigation.js`, `lean-pursuit-navigation.js` | A character pressed against a tree or rock corner (open terrain, outside every outline, only inside the 2-unit wall margin) is not trapped: a move leaving that spot may touch the wall at its start, but must not cross it, pass near it again or lead into the outline (`Navigation.inside`). Walk-back planning, pursuit queries (`Navigation.touching`) and trap escapes use this. Before, NIX stopped hunting with "no legal escape endpoint is reachable". |
 
 Everything else matches upstream at `UPSTREAM_REV`. `bot.lean.user.js` and `bot.lean.meta.js` are build outputs.
 `.github/` (upstream CI) is not included here.

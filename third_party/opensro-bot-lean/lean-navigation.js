@@ -109,6 +109,7 @@ const Navigation = {
     const minZ = Math.floor((Math.min(a.z, b.z) - 2) / 80), maxZ = Math.floor((Math.max(a.z, b.z) + 2) / 80);
     const cross = (p, q, r) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
     const seen = new Set();
+    let touched = false;
     for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) for (const w of this.scene.walls.get(x + ',' + z) || []) {
       if (seen.has(w)) continue; seen.add(w);
       const c = { x: w[0], z: w[1] }, d = { x: w[2], z: w[3] };
@@ -117,9 +118,37 @@ const Navigation = {
         if (Math.abs(side) > 1e-9 && !(approach * side > 0 ? w[4] & 2 : w[4] & 1)) continue;
       }
       const intersects = cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
-      if (intersects || Math.min(this.nearSegment(a, c, d), this.nearSegment(b, c, d), this.nearSegment(c, a, b), this.nearSegment(d, a, b)) < 2) return false;
+      if (intersects) return false;
+      // Native collision leaves a character pressed against a trunk or corner. Leaving such a
+      // spot only has to avoid crossing the touched wall and staying near it past the start.
+      if (departing && this.nearSegment(a, c, d) < 2) {
+        touched = true;
+        const far = (v, q) => Math.hypot(v.x - a.x, v.z - a.z) < 2 ? Infinity : this.nearSegment(v, q, b);
+        if (Math.min(this.nearSegment(b, c, d), far(c, a), far(d, a)) < 2) return false;
+        continue;
+      }
+      if (Math.min(this.nearSegment(a, c, d), this.nearSegment(b, c, d), this.nearSegment(c, a, b), this.nearSegment(d, a, b)) < 2) return false;
+    }
+    // A touched start must not lead into the object's outline.
+    if (touched) {
+      const length = Math.hypot(b.x - a.x, b.z - a.z), step = Math.min(3, length);
+      if (step > 0 && this.inside({ x: a.x + (b.x - a.x) / length * step, z: a.z + (b.z - a.z) / length * step })) return false;
     }
     return true;
+  },
+  // Inside a closed object outline (a tree trunk, a rock): an odd number of walls crossed by a short ray.
+  inside(p, reach = 80) {
+    const q = { x: p.x + reach, z: p.z + 0.37 }, seen = new Set();
+    const cross = (u, v, r) => (v.x - u.x) * (r.z - u.z) - (v.z - u.z) * (r.x - u.x);
+    let n = 0;
+    for (let x = Math.floor((p.x - 2) / 80); x <= Math.floor((q.x + 2) / 80); x++)
+      for (let z = Math.floor((p.z - 2) / 80); z <= Math.floor((p.z + 2) / 80); z++)
+        for (const w of this.scene.walls.get(x + ',' + z) || []) {
+          if (seen.has(w)) continue; seen.add(w);
+          const c = { x: w[0], z: w[1] }, d = { x: w[2], z: w[3] };
+          if (cross(p, q, c) * cross(p, q, d) < 0 && cross(c, d, p) * cross(c, d, q) < 0) n++;
+        }
+    return n % 2 === 1;
   },
   plan(from, to, arrivalRadius = 0, options = {}) {
     if (!this.scene || (from.regionId | to.regionId) & DUNGEON) return null;
@@ -146,7 +175,7 @@ const Navigation = {
   },
   planLocal(from, to, start, goal, arrivalRadius, options) {
     if (!start || !goal || !this.open(start.x, start.z)) return null;
-    if (Math.hypot(goal.x - start.x, goal.z - start.z) < 1800 && this.clear(start, goal)) return [to];
+    if (Math.hypot(goal.x - start.x, goal.z - start.z) < 1800 && this.clear(start, goal, true)) return [to];
     const key = p => p.x + ',' + p.z, center = p => ({ x: p.x * 20 + 10, z: p.z * 20 + 10 });
     const h = p => Math.hypot(center(p).x - goal.x, center(p).z - goal.z) / 20;
     const first = { x: Math.floor(start.x / 20), z: Math.floor(start.z / 20), g: 0, parent: null };
@@ -167,7 +196,7 @@ const Navigation = {
       if (h(p) < 2 && this.clear(a, goal)) { best = p; reached = true; break; }
       for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]) {
         const q = { x: p.x + dx, z: p.z + dz, g: p.g + Math.hypot(dx, dz), parent: p }, b = center(q), qk = key(q);
-        if (closed.has(qk) || q.g >= (scores.get(qk) ?? Infinity) || !this.clear(a, b)) continue;
+        if (closed.has(qk) || q.g >= (scores.get(qk) ?? Infinity) || !this.clear(a, b, p === first)) continue;
         if (dx && dz && (!this.open(a.x + dx * 20, a.z) || !this.open(a.x, a.z + dz * 20))) continue;
         q.f = q.g + h(q); scores.set(qk, q.g); push(q);
       }

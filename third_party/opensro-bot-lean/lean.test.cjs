@@ -9328,6 +9328,26 @@ test('mobile fork: attacked during a walk-back, the bot fights back instead of w
   assert.equal(started, 1, 'hunting takes over to fight the attacker');
   assert.ok(f.Log.lines.some(l => /fighting back before walking on/.test(l.text)));
 });
+test('mobile fork: pressed against a tree corner is not trapped; moves away from the trunk are legal', () => {
+  // The live trap (Wing Tribe Guardian spot): native collision left the character on a corner of a tree outline.
+  const f = fixture(), N = f.Navigation, p = (x, z) => ({ regionId: 1, x, y: 0, z });
+  const tree = [[414.4, 587.4], [413.3, 596.7], [404.1, 598.5], [399.6, 590.3], [406, 583.4]];
+  const edges = [];
+  for (let i = 0; i < 5; i++) edges.push(i, (i + 1) % 5, 0, 65535, 3, 0);
+  N.install(navProduct([{ x: 0, z: 0, yaw: 0, mesh: { vertices: tree.flatMap(([x, z]) => [x, 0, z]), edges } }]));
+  const at = p(413.4, 596.6);
+  assert.equal(N.pointStatus(at), 'blocked', 'within the wall margin');
+  assert.equal(N.touching(at), true, 'but only touching the outside of the trunk');
+  assert.equal(N.touching(p(407, 591)), false, 'inside the trunk is really blocked');
+  assert.equal(N.segment(at, p(433, 606), true), true, 'stepping away from the trunk is legal');
+  assert.equal(N.segment(at, p(390, 585), true), false, 'walking through the trunk is not');
+  assert.equal(N.segment(at, p(409, 594), true), false, 'nor a short step into it');
+  assert.ok(N.escapeCandidates(at).length > 0, 'the trap recovery has somewhere to go');
+  assert.notEqual(N.query(at, p(500, 650)).status, 'invalid-start', 'a pursuit from the corner is planned');
+  const round = N.query(at, p(390, 580));
+  assert.equal(round.status, 'route', 'a target behind the trunk is reached around it');
+  assert.ok(N.plan(at, p(390, 580), 0, { clip: false })?.length, 'and walk-back plans from the corner too');
+});
 test('mobile fork: walk-back passes waypoints that only continue the same line', () => {
   const f = fixture(), W = f.WalkBack, p = (x, z) => ({ regionId: 1, x, y: 0, z });
   assert.equal(W.straightOn(p(0, 0), p(100, 0), p(200, 5)), true, 'nearly straight: skip the middle point');
