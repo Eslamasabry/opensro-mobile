@@ -132,7 +132,8 @@ const MonsterHunt = {
     const H = Hunt.cfg();
     H.include = row.name; H.exclude = ''; H.radius = area.radius; H.chase = Math.max(H.chase || 0, area.radius + 300);
     H.classes = { ...H.classes, normal: true, champion: true, giant: true };
-    H.supervise = H.retry = true;
+    // Like Auto hunt: a reconnect or a fresh login picks the hunt up again (seen live: idle after a reconnect).
+    H.supervise = H.retry = H.autoStart = true;
     Settings.profile.monsterHunt = { id: row.id, name: row.name, area: { regionId: area.regionId, x: area.x, z: area.z, radius: area.radius }, enroll: opts.enroll !== false };
     Settings.saveProfile();
     RunIntent.set(true);

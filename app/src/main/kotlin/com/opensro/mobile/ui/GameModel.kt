@@ -11,6 +11,8 @@ import com.opensro.mobile.input.GoldFarmBridge
 import com.opensro.mobile.input.SroInputBridge
 import com.opensro.mobile.input.SroKey
 import com.opensro.mobile.model.AppSettings
+import com.opensro.mobile.session.BrainBotConfig
+import com.opensro.mobile.session.BrainServer
 import com.opensro.mobile.model.BotActionFeedback
 import com.opensro.mobile.model.BotLiveStatus
 import com.opensro.mobile.model.FarmSpotInfo
@@ -116,9 +118,60 @@ class GameModel(
 
     val telemetry: BotTelemetry? get() = GameSession.telemetry
 
+    // LLM commander: the local control API the external brain calls.
+    val brainServer = BrainServer { script, onResult ->
+        val c = controller
+        if (c == null) onResult(null) else c.evaluateJs(script, onResult)
+    }
+    var brainConfig: BrainBotConfig by mutableStateOf(BrainBotConfig())
+        private set
+
     init {
         GameSession.liveNotification = settings.liveNotification
+        applyBrainServer()
     }
+
+    /** Starts or stops the control API to match the settings; a first start makes the token. */
+    fun applyBrainServer() {
+        val s = settings
+        if (!s.llmCommander) { brainServer.stop(); return }
+        if (s.llmToken.isBlank()) {
+            val withToken = s.copy(llmToken = BrainServer.newToken())
+            settings = withToken
+            settingsStore.save(withToken)
+        }
+        brainServer.start(settings.llmPort, settings.llmToken, settings.llmRemote)
+    }
+
+    // Game drawing (the bot's RenderControl): paused shows a black screen, the world keeps running.
+    var renderingPaused by mutableStateOf(false)
+        private set
+
+    fun refreshRendering() {
+        controller?.evaluateJs("(function(){try{return !!(window.SROLean&&window.SROLean.render&&window.SROLean.render.suspended);}catch(e){return false;}})()") { raw ->
+            renderingPaused = raw?.trim() == "true"
+        }
+    }
+
+    fun pauseRendering(paused: Boolean) {
+        controller?.evaluateJs("(function(){try{var r=window.SROLean&&window.SROLean.render;if(!r)return false;r.set(${!paused});return !!r.suspended;}catch(e){return false;}})()") { raw ->
+            renderingPaused = raw?.trim() == "true"
+            if (renderingPaused != paused) notify("The game page did not accept that yet.")
+        }
+    }
+
+    fun newBrainToken() = updateSettings(settings.copy(llmToken = BrainServer.newToken()))
+
+    /** The bot-side switches (per character): actions allowed, hands, chat, goal. */
+    fun refreshBrainConfig(patch: String = "{}") {
+        controller?.evaluateJs("(function(){try{return window.SROLean&&window.SROLean.brain?window.SROLean.brain.config(JSON.parse(${org.json.JSONObject.quote(patch)})):null;}catch(e){return null;}})()") { raw ->
+            brainConfig = BrainBotConfig.parse(raw) ?: brainConfig.copy(available = false)
+        }
+    }
+
+    fun setBrainSwitch(key: String, value: Boolean) = refreshBrainConfig(org.json.JSONObject().put(key, value).toString())
+
+    fun setBrainGoal(goal: String) = refreshBrainConfig(org.json.JSONObject().put("goal", goal).toString())
 
     fun updateSettings(candidate: AppSettings) {
         val normalized = candidate.copy(
@@ -133,6 +186,8 @@ class GameModel(
         if (previous.nativeBotPanel != normalized.nativeBotPanel) setNixWindow(!normalized.nativeBotPanel)
         // The bot is injected when a WebView is created, so switching it needs a new WebView.
         if (previous.botScriptMode != normalized.botScriptMode) recreateWebView()
+        if (previous.llmCommander != normalized.llmCommander || previous.llmRemote != normalized.llmRemote ||
+            previous.llmPort != normalized.llmPort || previous.llmToken != normalized.llmToken) applyBrainServer()
     }
 
     fun notify(text: String) {

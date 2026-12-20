@@ -160,6 +160,32 @@ const Chase = {
   abandon
   ================
   */
+	/*
+  ================
+  forceDrop
+
+  Mobile fork: one blocked target that will not settle is banned and hunting goes
+  on with the next one (seen live: the whole hunt stopped for one monster). Only
+  three forced drops within five minutes stop hunting, for the supervisor.
+  ================
+  */
+	forceDrop( target, reason ) {
+		const t = now();
+		this.forced = ( this.forced || [] ).filter( at => t - at < 300000 );
+		this.forced.push( t );
+		Hunt.ban.set( target.gid, t + CHASE_LIMIT.ban );
+		Hunt.targetGid = 0;
+		this.reset();
+		if ( this.forced.length >= 3 ) {
+			this.forced = [];
+			Hunt.stop( reason );
+			return true;
+		}
+		this.message = "Dropped blocked target: " + reason;
+		Log.warn( this.message + " Hunting on." );
+		if ( World.inWorld() && !World.isDead() ) Cmd.move( World.pose() );
+		return true;
+	},
 	abandon( target, reason ) {
 		this.remember( target );
 		this.s.phase = "abandon";
@@ -277,10 +303,7 @@ const Chase = {
 			s.phase = "evaluate";
 		}
 		if ( s.phase === "abandon" ) {
-			if ( t - s.abandonAt > CHASE_LIMIT.episode ) {
-				Hunt.stop( "Blocked approach could not be stopped safely." );
-				return true;
-			}
+			if ( t - s.abandonAt > CHASE_LIMIT.episode ) return this.forceDrop( target, "Blocked approach could not be stopped safely." );
 			if ( !this.settle() ) return true;
 			if ( World.gp.target === target.gid ) {
 				if ( !s.released && Cmd.release() ) {

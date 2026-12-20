@@ -106,6 +106,12 @@ data class AppSettings(
     val autoRecover: Boolean = true,
     val controlScale: Float = 1.0f,
     val gamepadBindings: Map<GamepadButton, String> = GamepadDefaults.BINDINGS,
+    /** Local control API for an external LLM commander (tools/brain). Off by default. */
+    val llmCommander: Boolean = false,
+    /** Listen on all interfaces (a brain on a PC) instead of this phone only. */
+    val llmRemote: Boolean = false,
+    val llmPort: Int = 8765,
+    val llmToken: String = "",
 ) {
     fun clampedOpacity(): Float = overlayOpacity.coerceIn(0.30f, 1.0f)
 

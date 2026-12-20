@@ -1758,6 +1758,13 @@ const UI = {
     return (World.gp?.skills || []).map(id => { const s = World.skill(id); return `${id}:${s?.name}:${s?.icon}:${s?.level}`; }).join('|');
   },
   update() {
+    // Mobile fork: with the NIX window hidden (the app's native panel drives the bot) nobody sees it; redrawing every
+    // panel twice a second was wasted work. Sampling, diagnostics and the separate feed keep running.
+    const host = this.root?.host;
+    if (W.__OPENSRO_MOBILE_BOT_LOADED__ && host && (host.hidden || this.minimised)) {
+      Stats.sample(); Diagnostics.sample(); this.updateFeed?.();
+      return;
+    }
     Stats.sample(); Stats.render();
     Alchemy.refresh(); Setup.refresh(); Stall.refresh();
     if (this.is('Combat', 'Buffs & imbue') && BuffGear.note) BuffGear.note.textContent = BuffGear.status();

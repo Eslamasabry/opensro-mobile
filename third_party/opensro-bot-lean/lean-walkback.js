@@ -71,7 +71,7 @@ const WalkBack = {
     for (const point of route) { const leg = dist2D(previous, point); distance += Number.isFinite(leg) ? leg : 0; previous = point; }
     distance = Math.max(distance, dist2D(pose, dest) || 0);
     this.active = { destination: { ...dest }, legRoute: route, legRecorded: route.length > 1, distance,
-      label: opts.label || 'the hunting spot', stop: opts.stop || 12, onDone: opts.onDone || null, onFail: opts.onFail || null,
+      label: opts.label || 'the hunting spot', stop: opts.stop || this.huntStop(dest, opts), onDone: opts.onDone || null, onFail: opts.onFail || null,
       route: null, recorded: false, source: '', index: 0, resume: shouldResume, totalLegs: Math.max(1, Math.ceil(distance / WALK_LEG)),
       legs: 0, leg: null, legTries: 0, navReplans: 0, routeArea: '', routeLength: 0,
       manualAt: Manual.lastAt, at: now(), progressAt: now(), lastPose: { ...pose }, sentAt: -Infinity, replans: 0, retryAt: 0,
@@ -121,6 +121,29 @@ const WalkBack = {
     if (route === undefined) a.plan = null;
     this.active = null;
     return Travel.start(steps, a.destination, a.resume, a.onDone || a.onFail ? { label: a.label, onDone: a.onDone, onFail: a.onFail } : {});
+  },
+  // Mobile fork: the hunting spot is an area, not a point. A walk back to it arrives within a quarter of the hunting radius
+  // (6 to 15 m), as a walk to an NPC arrives within its stop radius; demanding the exact centre (1.2 m) left the
+  // character shuffling round a centre on a rock or a spawn anchor until the 5-minute progress guard gave up, again
+  // and again ("waiting for observed arrival"). Walks with their own target (NPCs, statues) keep their own stop.
+  huntStop(dest, opts = {}) {
+    if (opts.label || opts.onDone) return 12;
+    const H = Hunt.cfg();
+    return H.center && dist2D(H.center, dest) <= 30 ? clamp(Math.round((H.radius || 300) * 0.25), 60, 150) : 12;
+  },
+  // Arrived: the caller's handler, or hunting again at the spot.
+  arrive(a) {
+    this.active = null;
+    if (a.onDone) return a.onDone();
+    UI.toast('Back at the hunting spot.', 'info', 2500);
+    Leveling.walkFails = 0; // zero-setup leveling counts failed walks in a row
+    if (a.resume) Hunt.start();
+  },
+  // A hunting walk that stalls inside the hunting area has arrived as far as hunting is concerned.
+  inHuntArea(a, pose) {
+    if (a.onDone || a.label !== 'the hunting spot') return false;
+    const H = Hunt.cfg();
+    return !!(H.center && dist2D(H.center, a.destination) <= 30 && dist2D(pose, H.center) <= (H.radius || 300));
   },
   cancel(reason = '', halt = true) {
     if (!this.active) return;
@@ -232,6 +255,8 @@ const WalkBack = {
     }
     if (!a.route?.length) return;
     const pose = World.pose(), dest = a.route[a.index], distance = dist2D(pose, dest);
+    // Within the arrival radius of the final destination: arrived, whichever waypoint the route is on.
+    if (a.stop > 12 && dist2D(pose, a.destination) <= a.stop) return this.arrive(a);
     if (!Number.isFinite(distance)) return this.cancel('Cannot walk to the saved hunting spot.');
     // Only the last point may use the caller's wider arrival radius; waypoints on the way stay tight.
     const last = a.index >= a.route.length - 1;
@@ -243,15 +268,11 @@ const WalkBack = {
       }
       a.sentAt = -Infinity; // move on at once
       if (a.index < a.route.length) return;
-      this.active = null;
-      if (a.onDone) return a.onDone();
-      UI.toast('Back at the hunting spot.', 'info', 2500);
-      Leveling.walkFails = 0; // zero-setup leveling counts failed walks in a row
-      if (a.resume) Hunt.start();
-      return;
+      return this.arrive(a);
     }
     if (dist2D(a.lastPose, pose) > 3) { a.lastPose = { ...pose }; a.progressAt = now(); a.replans = 0; }
     if (now() - a.progressAt > 20000) {
+      if (this.inHuntArea(a, pose)) { Log.info('Walk back: stalled inside the hunting area; hunting from here.'); return this.arrive(a); }
       if (a.source === 'navdata' && this.replan(pose)) return;
       if (a.source === 'navdata' && this.useLegs()) return;
       return this.cancel(a.legTries ? 'Walk back stopped: no walkable route to the hunting spot.' : 'Walk back stopped: path blocked or travel timed out.');
@@ -260,7 +281,10 @@ const WalkBack = {
     // A detour may walk away from the goal, so also check real progress towards it.
     const left = dist2D(pose, a.destination);
     if (!Number.isFinite(a.best) || left < a.best - 20) { a.best = left; a.bestAt = now(); }
-    if (now() - a.bestAt > 300000) return this.cancel('Walk back stopped: no progress towards the hunting spot.');
+    if (now() - a.bestAt > 300000) {
+      if (this.inHuntArea(a, pose)) { Log.info('Walk back: no closer to the centre, but inside the hunting area; hunting from here.'); return this.arrive(a); }
+      return this.cancel('Walk back stopped: no progress towards the hunting spot.');
+    }
     if (now() < a.retryAt) return;
     if (now() - a.progressAt > 6000 && a.travel && a.replans < 2) { a.travel = null; a.replans++; a.sentAt = -Infinity; }
     // A newly published window invalidates the leg target; the next leg starts
@@ -282,6 +306,7 @@ const WalkBack = {
       const stall = Navigation.watch(a, pose, a.sentAt, a.travel?.route[a.travel.index] || a.leg?.target || dest);
       if (stall === 'recover') Log.info('Walk back: stuck against an obstacle; trying another way round.');
       else if (stall === 'giveup') {
+        if (this.inHuntArea(a, pose)) return this.arrive(a);
         if (a.source === 'navdata' && (this.replan(pose) || this.useLegs())) return;
         return this.cancel('Walk back stopped: an obstacle blocks the way and I could not walk around it.');
       }
@@ -302,6 +327,7 @@ const WalkBack = {
         if (this.replan(pose)) return;
         if (this.useLegs()) return;
       }
+      if (this.inHuntArea(a, pose)) return this.arrive(a);
       if (this.detour(pose, dest)) return;
       return this.cancel(move.error);
     }

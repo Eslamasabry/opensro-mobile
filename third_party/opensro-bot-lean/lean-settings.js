@@ -76,7 +76,7 @@ const DEFAULT_PROFILE = {
     antiStuck: { enabled: true, minutes: 3, maxRecoveries: 3, recall: false },
     detour: { enabled: true, stallMs: 2500 },
     trap: { enabled: true, seconds: 20, recall: false, diagnostics: false },
-    onDeath: 'stop', stopNoHpPotion: false, stopInvFull: false, autoStart: false, retry: false, supervise: false,
+    onDeath: 'stop', stopNoHpPotion: false, stopInvFull: false, autoStart: false, retry: false, supervise: false, assist: 'off',
     playerAlert: { enabled: false, radius: 250, pause: false }, manualPauseS: 6,
   },
   // Discord session reports (lean-reporter.js). The webhook URL is a secret and lives in Store, never here.
@@ -85,6 +85,9 @@ const DEFAULT_PROFILE = {
   // control: the dashboard may start and stop this character; reload: it may reload this character's page while it is not in
   // the game. Both are off unless the player turns them on.
   live: { on: false, seconds: 10, control: false, reload: false },
+  // Mobile fork: the LLM commander's switches and goal (lean-brain.js), and the chosen Monster hunt (lean-monsterhunt.js).
+  brain: { enabled: false, hands: false, chat: false, goal: '' },
+  monsterHunt: null,
 };
 // The goals of one alchemy queue row: the single-item fields of DEFAULT_PROFILE.alchemy (target +, stones, white and blue
 // targets), without the queue's own fields.
@@ -98,12 +101,15 @@ function alchemyGoals(input) {
 function botProfile(input) {
   const result = deepMerge(DEFAULT_PROFILE, {});
   if (!input || typeof input !== 'object') return result;
-  for (const key of ['macro', 'potion', 'hunt', 'lure', 'pet', 'scroll', 'mall', 'wardrobe', 'party', 'alchemy', 'mastery', 'statPoints', 'leveling', 'trace', 'items', 'trade', 'stall', 'quest', 'sounds', 'sessionReport', 'live']) {
+  for (const key of ['macro', 'potion', 'hunt', 'lure', 'pet', 'scroll', 'mall', 'wardrobe', 'party', 'alchemy', 'mastery', 'statPoints', 'leveling', 'trace', 'items', 'trade', 'stall', 'quest', 'sounds', 'sessionReport', 'live', 'brain']) {
     if (!input[key] || typeof input[key] !== 'object') continue;
     for (const field of Object.keys(DEFAULT_PROFILE[key])) {
       if (field in input[key]) result[key][field] = deepMerge(DEFAULT_PROFILE[key][field], input[key][field]);
     }
   }
+  // Mobile fork: the chosen Monster hunt (monster, area, enroll switch) survives a reload like any other setting.
+  const mh = input.monsterHunt;
+  if (mh && typeof mh === 'object' && Number.isInteger(mh.id) && mh.area && typeof mh.area === 'object') result.monsterHunt = JSON.parse(JSON.stringify(mh));
   // Migrate the old separate town stack targets once. Preserve the active
   // return mode's target; walking-only profiles retain their refill quantities.
   const restock = input.potion?.restock;

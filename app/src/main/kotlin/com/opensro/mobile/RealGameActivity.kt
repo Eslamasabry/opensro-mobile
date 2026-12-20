@@ -159,6 +159,7 @@ class RealGameActivity : ComponentActivity() {
     override fun onDestroy() {
         touchHandler.removeCallbacks(releaseStaleTouches)
         GameSession.removeListener(telemetryListener)
+        model.brainServer.stop() // the next activity binds the port again
         if (isFinishing) KeepAliveService.stop(this)
         super.onDestroy()
     }

@@ -63,7 +63,8 @@ const Trace = {
     if (Hunt.targetGid) { Hunt.targetGid = 0; }
     const goal = this.beside(pos, me, Math.max(30, keep * 0.6));
     let point = goal, straight = false;
-    if (Navigation.scene && !((me.regionId | goal.regionId) & DUNGEON)) {
+    // Mobile fork: inside a dungeon with its collision loaded (lean-dungeon-nav.js) the route goes round walls too.
+    if (Navigation.scene && !((me.regionId | goal.regionId) & DUNGEON) || typeof DungeonNav !== 'undefined' && DungeonNav.covers(me) && DungeonNav.covers(goal)) {
       const move = Navigation.next(this, goal, false, Math.max(40, keep * 0.4));
       if (move.point) point = move.point;
       else if (move.error && !move.waiting) straight = true;

@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/bot.lean.user.js', 'utf8');
 const isolated = source.slice(0, source.lastIndexOf('installWorkerHook();')) +
-  'globalThis.bot = {GoldFarm, AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, Supervisor, MonsterHunt, botActive, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
+  'globalThis.bot = {GoldFarm, AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, Supervisor, MonsterHunt, Brain, DungeonNav, PartyAssist, botActive, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
 function fixture(document, sharedStorage) {
   let time = 100000;
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
@@ -1100,10 +1100,35 @@ test('skill names use the official English text, also after the catalog is rebui
   assert.equal(f.World.skillName(7), 'Thunderdragon force');
 });
 test('return mode owns movement; arrival can start hunting', () => {
-  const f = fixture(); f.Settings.profile.hunt.center.x = 300; f.WalkBack.start(true); f.Controller.tick();
+  const f = fixture(); f.Settings.profile.hunt.center.x = 1300; f.WalkBack.start(true); f.Controller.tick();
   assert.equal(f.Controller.mode, 'returning'); assert.equal(f.commands.at(-1).kind, 'move');
-  f.World.gp.pose.x = 300; f.advance(1000); f.Controller.tick(); assert.equal(f.Hunt.running, true); assert.equal(f.WalkBack.active, null);
+  f.World.gp.pose.x = 1300; f.advance(1000); f.Controller.tick(); assert.equal(f.Hunt.running, true); assert.equal(f.WalkBack.active, null);
 });
+test('a walk back arrives inside the hunting spot, not only on its exact centre', () => {
+  const f = fixture(); f.Settings.profile.hunt.center.x = 1300; f.Settings.profile.hunt.radius = 400;
+  f.WalkBack.start(true); f.Controller.tick(); assert.ok(f.WalkBack.active);
+  assert.equal(f.WalkBack.active.stop, 100, 'a quarter of the hunting radius');
+  f.World.gp.pose.x = 1205; f.advance(1000); f.Controller.tick();
+  assert.equal(f.WalkBack.active, null, '9.5 m from the centre is there'); assert.equal(f.Hunt.running, true);
+});
+test('a walk back that stalls inside the hunting area hunts from there instead of giving up', () => {
+  const f = fixture(); f.Settings.profile.hunt.center.x = 1300; f.Settings.profile.hunt.radius = 400;
+  f.WalkBack.start(true); f.Controller.tick();
+  f.World.gp.pose.x = 1050; // 25 m out: inside the 40 m area, outside the 10 m arrival
+  for (let i = 0; i < 25; i++) { f.advance(1000); f.Controller.tick(); }
+  assert.equal(f.WalkBack.active, null); assert.equal(f.Hunt.running, true, 'hunting, not "waiting for observed arrival" forever');
+  const g = fixture(); g.Settings.profile.hunt.center.x = 1300; g.Settings.profile.hunt.radius = 400;
+  g.WalkBack.start(true); g.Controller.tick();
+  for (let i = 0; i < 25; i++) { g.advance(1000); g.Controller.tick(); }
+  assert.equal(g.WalkBack.active, null); assert.equal(g.Hunt.running, false, 'stalled outside the area still stops, for the supervisor');
+});
+test('walks to an exact target keep their own stop radius', () => {
+  const f = fixture(); let done = 0;
+  f.WalkBack.startTo({ regionId: 1, x: 1300, y: 0, z: 100 }, { label: 'the warehouse', onDone: () => done++ });
+  assert.equal(f.WalkBack.active.stop, 12);
+  f.World.gp.pose.x = 1250; f.advance(1000); f.Controller.tick(); assert.equal(done, 0, '5 m from an NPC is not there');
+});
+
 test('original profile import preserves wardrobe while stripping unrelated modules', () => {
   const f = fixture(); f.Settings.profileKey = 'profile:Tester';
   f.storage.set('sroAsistan:v7:profile:Tester', JSON.stringify({ macro: { castGapMs: 900 }, hunt: { radius: 500 }, wardrobe: { eq: { 6: { ref: 99 } }, large: true }, radar: { on: true } }));
@@ -1131,7 +1156,7 @@ test('revival travel preserves return intent through same-character bootstrap', 
   f.Hunt.start(); f.Hunt.state = 'dead'; f.Hunt.revived = true;
   f.bus.emit('phase', 'entering-world'); assert.equal(f.Controller.resumeAfterRevive, true);
   f.bus.emit('character', 'TestHero'); assert.equal(f.Controller.resumeAfterRevive, true);
-  f.World.gp.pose.x = 300; f.Controller.tick(); assert.equal(f.Controller.resumeAfterRevive, false); assert.ok(f.WalkBack.active);
+  f.World.gp.pose.x = 1300; f.Controller.tick(); assert.equal(f.Controller.resumeAfterRevive, false); assert.ok(f.WalkBack.active);
 });
 test('collision routing goes around object walls through the actual gap', () => {
   const f = fixture(), wall = { x: 0, y: 0, z: 0, yaw: 0, mesh: {
@@ -1236,6 +1261,16 @@ function fakeClipper(f, barrier = () => false) {
   return clipper;
 }
 const touches = (a, b, x) => Math.min(a.x, b.x) <= x && Math.max(a.x, b.x) >= x && a.x !== b.x;
+test('pursuit asks the game clipper too: a monster behind a slope the flat grid misses is not a direct line', () => {
+  const f = fixture(); f.Navigation.install(navWindow(1));
+  const from = { regionId: 1, x: 900, y: 0, z: 900 }, monster = { regionId: 1, x: 1100, y: 0, z: 900 };
+  assert.equal(f.Navigation.query(from, monster).status, 'direct', 'flat grid alone: looks clear');
+  const clipper = fakeClipper(f, (a, b) => touches(a, b, 1000)); // a cliff across x = 1000, all the way
+  assert.notEqual(f.Navigation.query(from, monster).status, 'direct', 'the clipper stops the line at the cliff');
+  assert.ok(clipper.clips > 0);
+  fakeClipper(f, () => false);
+  assert.equal(f.Navigation.query(from, monster).status, 'direct', 'open ground stays direct');
+});
 test('the clipper keeps a flat route it walks', () => {
   const f = fixture(); f.Navigation.install(navWindow(1));
   const clipper = fakeClipper(f), to = { regionId: 1, x: 900, y: 0, z: 400 };
@@ -9471,6 +9506,256 @@ test('hunting in the chosen area saves the reverse location once, and town trips
   f.Town.begin();
   assert.ok(f.Town.trip, f.Town.message); assert.equal(f.Town.trip.reverseChoice, 5, 'the saved location in the area is the way back');
   assert.equal(f.Town.trip.origin.x, 1300);
+});
+
+test('the LLM reads and changes any bot setting at runtime, typed, with nothing locked', () => {
+  const f = monsterFixture(); f.Brain.cfg().enabled = true;
+  let r = f.Brain.act('get_settings', {}); assert.equal(r.ok, true); assert.ok(r.groups.hunt.includes('pickup')); assert.equal(r.locked.length, 0);
+  f.advance(1000); r = f.Brain.act('get_settings', { path: 'hunt.pickup.potions' }); assert.equal(r.value, true);
+  f.advance(1000); r = f.Brain.act('set_setting', { path: 'hunt.pickup.potions', value: false }); assert.equal(r.ok, true, r.message);
+  assert.equal(f.Settings.profile.hunt.pickup.potions, false);
+  f.advance(1000); assert.match(f.Brain.act('set_setting', { path: 'hunt.radius', value: 'big' }).message, /takes number/);
+  f.advance(1000); assert.equal(f.Brain.act('set_setting', { path: 'hunt.radius', value: 500 }).ok, true); assert.equal(f.Hunt.cfg().radius, 500);
+  f.advance(1000); assert.equal(f.Brain.act('set_setting', { path: 'hunt.center', value: { regionId: 1, x: 5, y: 0, z: 5 } }).ok, true, 'null default takes an object');
+  f.advance(1000); assert.equal(f.Brain.act('set_setting', { path: 'mall.on', value: true }).ok, true, 'nothing is locked: the player decides');
+  f.advance(1000); assert.equal(f.Brain.act('set_setting', { path: 'brain.chat', value: true }).ok, true); assert.equal(f.Brain.cfg().chat, true);
+  f.advance(1000); assert.match(f.Brain.act('set_setting', { path: 'hunt.nope', value: 1 }).message, /Unknown setting/);
+  f.advance(1000); assert.match(f.Brain.act('set_setting', { path: '__proto__.x', value: 1 }).message, /Bad path/);
+  f.advance(1000); assert.match(f.Brain.act('set_setting', { path: 'hunt.constructor', value: 1 }).message, /Bad path/);
+});
+function dungeonFixture(wall) {
+  const f = fixture(); f.Hunt.start();
+  const D = 32773, clips = { n: 0 };
+  // A fake floor: the clipper walks every move except those crossing the wall.
+  f.DungeonNav.clipper = { clip(from, to) { clips.n++; return wall(from, to) ? { ...from } : { ...to, regionId: D, y: from.y }; } };
+  f.DungeonNav.ready = true; f.DungeonNav.regionId = D; f.DungeonNav.revision++; f.DungeonNav.moves = new Map(); f.DungeonNav.failed = new Map(); f.DungeonNav.lines = new Map();
+  f.World.gp.pose = { regionId: D, x: 300, y: 0, z: 500 };
+  return { f, D, clips };
+}
+const crossesX = (a, b, x) => Math.min(a.x, b.x) < x && Math.max(a.x, b.x) >= x;
+test('the LLM can pause and resume drawing the game', () => {
+  const f = fixture(); f.Brain.cfg().enabled = true; const calls = [];
+  f.RenderControl.set = on => { calls.push(on); f.RenderControl.suspended = !on; return true; };
+  assert.equal(f.Brain.act('set_render', { on: false }).ok, true); assert.equal(f.Brain.state().settings.rendering, false);
+  f.advance(1000); f.Brain.act('set_render', { on: true }); assert.deepEqual(calls, [false, true]);
+  f.advance(1000); assert.match(f.Brain.act('set_render', {}).message, /Give on/);
+});
+test('an obstacle refusal makes her walk up to the target, and three in a row drop it', () => {
+  const f = fixture(); f.Hunt.start();
+  const mob = { gid: 62, kind: 'monster', name: 'Wing Tribe', level: 78, regionId: 1, x: 600, z: 100, attackFlags: 16, appearanceState: [0] };
+  f.World.ents.set(62, mob); f.Hunt.targetGid = 62; f.World.gp.target = 62;
+  f.bus.emit('game-error', 'Cast rejected: 16');
+  f.commands.length = 0; f.advance(700); f.Hunt.engage(mob);
+  const mv = f.commands.find(c => c.kind === 'move');
+  assert.ok(mv, 'walks towards it'); assert.equal(f.commands.some(c => c.kind === 'skill' || c.kind === 'attack'), false, 'no cast into the obstacle');
+  f.bus.emit('game-error', 'Cast rejected: 5'); // a cooldown refusal is not an obstacle
+  f.advance(1000); f.bus.emit('game-error', 'Cast rejected: 16'); f.advance(1000); f.bus.emit('game-error', 'Cast rejected: 16');
+  assert.ok(f.Hunt.banned(f.Hunt.ban, 62), 'three obstacle refusals in 20 s: dropped');
+});
+test('just after entering the world, unanswered selects do not ban monsters; later they still do', () => {
+  const f = fixture(); f.Hunt.start();
+  const mob = { gid: 61, kind: 'monster', name: 'Wing Tribe', level: 78, regionId: 1, x: 130, z: 100, attackFlags: 16, appearanceState: [0] };
+  f.World.ents.set(61, mob);
+  f.bus.emit('phase', 'world', 'entering-world', false);
+  for (let i = 0; i < 12; i++) { f.advance(600); f.Hunt.engage(mob); } // the client answers none of them while it loads
+  assert.equal(f.Hunt.banned(f.Hunt.ban, 61), false, 'loading: no ban');
+  f.advance(11000);
+  for (let i = 0; i < 12; i++) { f.advance(600); f.Hunt.engage(mob); }
+  assert.equal(f.Hunt.banned(f.Hunt.ban, 61), true, 'settled: a target that never selects is still dropped');
+});
+test('party assist targets monsters the party is already fighting, and "only" never starts a fight of its own', () => {
+  const f = fixture(); f.Hunt.start(); const H = f.Hunt.cfg(); H.center = { ...f.World.pose() }; H.radius = 600; H.chase = 600;
+  f.World.charName = 'Hero';
+  f.World.gp.social = { leader: 2, members: [{ id: 1, name: 'Hero' }, { id: 2, name: 'PartyLead' }] };
+  const mob = (gid, x) => ({ gid, kind: 'monster', name: 'Snake Bug', level: 92, regionId: 1, x, z: 100, attackFlags: 16, appearanceState: [0] });
+  f.World.ents.set(31, mob(31, 130)); f.World.ents.set(32, mob(32, 300)); // 31 near and idle, 32 farther and engaged
+  f.World.ents.set(50, { gid: 50, kind: 'player', name: 'PartyLead', regionId: 1, x: 310, z: 100 });
+  f.World.ents.set(51, { gid: 51, kind: 'player', name: 'Stranger', regionId: 1, x: 120, z: 100 });
+  assert.equal(f.Hunt.chooseTarget().gid, 31, 'off: the nearest');
+  f.bus.emit('cast', { caster: 50, target: 32 }); f.bus.emit('cast', { caster: 51, target: 31 });
+  H.assist = 'prefer'; assert.equal(f.Hunt.chooseTarget().gid, 32, 'prefer: the one the party fights, not the stranger\'s');
+  f.World.ents.set(33, mob(33, 400)); f.bus.emit('cast', { caster: 33, target: 50 });
+  assert.ok(f.PartyAssist.isEngaged(33), 'a monster hitting a member counts too');
+  H.assist = 'only'; f.advance(9000);
+  assert.equal(f.Hunt.chooseTarget(), null, 'only: nothing engaged any more, so no fight of its own');
+  f.bus.emit('cast', { caster: 50, target: 31 }); assert.equal(f.Hunt.chooseTarget().gid, 31);
+});
+test('a party resurrection in place keeps following the member instead of starting a revival town trip', () => {
+  const f = townFixture(); f.Town.detect = () => null;
+  f.Settings.profile.trace = { ...(f.Settings.profile.trace || {}), enabled: true, name: 'PartyLead' };
+  f.Settings.profile.hunt.center = { regionId: 1, x: 100, y: 0, z: 100 }; f.Settings.profile.hunt.radius = 100;
+  f.World.gp.pose = { regionId: 1, x: 900, y: 0, z: 900 }; // risen where it fell, far from the old spot
+  f.Controller.returnAfterRevive();
+  assert.equal(f.Town.trip, null, 'no revival town trip in the field'); assert.equal(f.Hunt.running, true);
+  f.Settings.profile.trace.enabled = false; f.Controller.returnAfterRevive();
+  assert.equal(f.Town.trip, null); assert.ok(f.WalkBack.active || f.Travel.active, 'not following: walk back to the spot');
+  const g = townFixture(); g.Town.detect = () => ({ key: 'town' }); g.World.gp.pose = { regionId: 1, x: 900, y: 0, z: 900 };
+  g.Controller.returnAfterRevive(); assert.ok(g.Town.trip, 'revived in town: the town cycle as before');
+});
+test('dungeon walks go round walls with the game clipper instead of straight into them', () => {
+  const { f, D } = dungeonFixture((a, b) => crossesX(a, b, 500) && Math.min(a.z, b.z) < 1000);
+  const owner = {}, goal = { regionId: D, x: 700, y: 0, z: 500 };
+  let move; for (let i = 0; i < 400; i++) { move = f.Navigation.next(owner, goal); if (!move.planning) break; }
+  assert.ok(move.point, JSON.stringify(move)); assert.notEqual(move.direct, true, 'not the old straight move');
+  assert.ok(owner.travel.route.some(p => p.z >= 1000), 'the route goes round the end of the wall');
+  assert.equal(owner.travel.route.at(-1).x, 700);
+  const open = dungeonFixture(() => false), o2 = {};
+  const m2 = open.f.Navigation.next(o2, { regionId: open.D, x: 700, y: 0, z: 500 });
+  assert.equal(m2.point.x, 700, 'a clear line goes straight');
+});
+test('following a party member inside a dungeon walks round walls instead of straight at them', () => {
+  const { f, D } = dungeonFixture((a, b) => crossesX(a, b, 500) && Math.min(a.z, b.z) < 1000);
+  f.Settings.profile.trace = { enabled: true, name: 'PartyLead', distance: 8, fight: true };
+  f.World.gp.social = { leader: 2, localName: f.World.charName, members: [{ id: 2, name: 'PartyLead', region: D, x: 900, y: 0, z: 500, status: 1 }] };
+  f.commands.length = 0;
+  for (let i = 0; i < 400 && !f.commands.some(c => c.kind === 'move'); i++) { f.advance(1000); f.Trace.tick(); }
+  const mv = f.commands.find(c => c.kind === 'move');
+  assert.ok(mv, f.Trace.message); assert.ok(mv.destination.z >= 1000 || mv.destination.x < 500, 'the first step heads round the wall, not through it');
+});
+test('dungeon combat walks round to a monster behind a wall, and skips one no way reaches', () => {
+  let { f, D } = dungeonFixture((a, b) => crossesX(a, b, 500) && Math.min(a.z, b.z) < 1000);
+  const mob = { gid: 70, kind: 'monster', name: 'Snake Bug', level: 92, regionId: D, x: 700, z: 500, attackFlags: 16, appearanceState: [0] };
+  f.World.ents.set(70, mob); f.commands.length = 0;
+  for (let i = 0; i < 400 && !f.commands.some(c => c.kind === 'move'); i++) { f.advance(10); f.Hunt.engage(mob); }
+  assert.ok(f.commands.some(c => c.kind === 'move'), 'walks round');
+  assert.equal(f.commands.some(c => c.kind === 'attack' || c.kind === 'select'), false, 'no attack through the wall');
+  ({ f, D } = dungeonFixture((a, b) => crossesX(a, b, 500)));
+  const far = { ...mob, gid: 71, regionId: D }; f.World.ents.set(71, far);
+  for (let i = 0; i < 400 && !f.Hunt.banned(f.Hunt.ban, 71); i++) { f.advance(10); f.Hunt.engage(far); }
+  assert.ok(f.Hunt.banned(f.Hunt.ban, 71), 'no way at all: skipped for a while');
+  ({ f, D } = dungeonFixture(() => false));
+  const near = { ...mob, gid: 72, regionId: D }; f.World.ents.set(72, near); f.commands.length = 0;
+  f.Hunt.engage(near); assert.ok(f.commands.some(c => c.kind === 'select' || c.kind === 'attack'), 'a clear line attacks as before');
+});
+test('the dungeon collision product is installed for dungeons instead of being refused', () => {
+  const f = fixture(); let installed = null;
+  const real = f.DungeonNav.install; f.DungeonNav.install = p => { installed = p; };
+  f.Navigation.capture({ kind: 'gameplay', command: { kind: 'navigation', bundle: { regionId: 32773, complete: true } } });
+  assert.equal(installed.regionId, 32773); f.DungeonNav.install = real;
+});
+test('the LLM sees where party members are, reads any game state, travels and follows a member', () => {
+  const f = monsterFixture(); const b = f.Brain.cfg(); b.enabled = b.hands = true;
+  f.World.gp.social = { leader: 2, self: 1, members: [{ id: 1, name: 'Hero', region: 1, x: 100, y: 0, z: 100, level: 30 }, { id: 2, name: 'PartyLead', region: 3, x: 900, y: 0, z: 400, level: 95 }] };
+  const st = f.Brain.state(), lead = st.party.find(m => m.leader);
+  assert.equal(lead.name, 'PartyLead'); assert.equal(lead.level, 95); assert.equal(lead.position.regionId, 3); assert.ok(lead.distM > 400);
+  let r = f.Brain.act('get_game', { path: 'social.members' }); assert.equal(r.ok, true); assert.equal(r.value[1].name, 'PartyLead');
+  f.advance(1000); r = f.Brain.act('get_game', { path: 'progression.level' }); assert.equal(r.value, 30);
+  f.advance(1000); r = f.Brain.act('follow_member', {}); assert.equal(r.ok, true, r.message); assert.match(r.message, /PartyLead/);
+  assert.equal(f.Settings.profile.trace.enabled, true); assert.equal(f.Settings.profile.trace.name, 'PartyLead');
+  f.advance(1000); f.Brain.act('follow_member', { distanceM: 8 }); assert.equal(f.Settings.profile.trace.distance, 8, 'metres, not game units');
+  assert.ok(f.WalkBack.active || f.Travel.active, 'travels to the far member first');
+  f.advance(1000); r = f.Brain.act('travel_to', { regionId: 1, x: 1500, z: 1500 }); assert.equal(r.ok, true, r.message); assert.ok(f.WalkBack.active || f.Travel.active);
+  f.advance(1000); f.commands.length = 0; r = f.Brain.act('game_command', { command: { kind: 'npc-talk' } }); assert.equal(r.ok, true);
+  assert.equal(f.commands.at(-1).kind, 'npc-talk');
+  f.advance(1000); assert.match(f.Brain.act('game_command', { command: { kind: 'Bad Kind!' } }).message, /Give command/);
+});
+test('the LLM switches, goal and the chosen monster hunt survive a profile reload', () => {
+  const f = monsterFixture(); f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  f.Brain.configure({ enabled: true, hands: true, goal: 'level up' });
+  f.MonsterHunt.hunt(501, 0);
+  const saved = JSON.parse(JSON.stringify(f.Settings.profile));
+  const loaded = f.botProfile(saved);
+  assert.equal(JSON.stringify(loaded.brain), JSON.stringify({ enabled: true, hands: true, chat: false, goal: 'level up' }));
+  assert.equal(loaded.monsterHunt.id, 501); assert.equal(loaded.monsterHunt.area.x, f.Settings.profile.monsterHunt.area.x);
+  assert.equal(loaded.hunt.supervise, true);
+  const fresh = f.botProfile({});
+  assert.equal(fresh.brain.enabled, false, 'off by default'); assert.equal(fresh.monsterHunt, null);
+});
+test('the LLM can switch off auto-collect and hunt with the party', () => {
+  const f = monsterFixture(); f.Brain.cfg().enabled = true;
+  assert.equal(f.Brain.act('party_mode', {}).ok, false, 'no party: refused');
+  f.World.gp.social = { leader: 2, members: [{ id: 1, name: 'Hero' }, { id: 2, name: 'AllyOne' }, { id: 3, name: 'AllyTwo' }] };
+  f.advance(1000); const r = f.Brain.act('party_mode', { radius: 60 });
+  assert.equal(r.ok, true, r.message); assert.match(r.message, /AllyOne, AllyTwo/);
+  assert.equal(f.Hunt.cfg().avoidKs, false); assert.equal(f.Hunt.cfg().classes.party, true); assert.equal(f.Hunt.cfg().radius, 600);
+  assert.equal(f.Hunt.cfg().center.x, f.World.pose().x);
+  f.advance(1000); let pk = f.Brain.act('set_pickup', { preset: 'valuable' }); assert.equal(pk.ok, true, pk.message);
+  const P = f.Hunt.cfg().pickup;
+  assert.equal(P.enabled, true); assert.equal(P.gold, true); assert.equal(P.equipment, true); assert.equal(P.elixirs, true);
+  assert.equal(P.potions, false, 'no trash potions'); assert.equal(P.others, false, 'no quest junk');
+  assert.equal(JSON.stringify(f.Brain.state().settings.pickupKinds), JSON.stringify(['gold', 'equipment', 'elixirs', 'powders', 'magicStones', 'attrStones', 'alchemy']));
+  f.advance(1000); f.Brain.act('set_pickup', { kinds: { equipment: false, nonsense: true } }); assert.equal(P.equipment, false); assert.equal(P.nonsense, undefined);
+  f.advance(1000); assert.equal(f.Brain.act('set_pickup', { enabled: false }).ok, true);
+  assert.equal(f.Hunt.cfg().pickup.enabled, false);
+  const st = f.Brain.state();
+  assert.equal(st.settings.pickup, false); assert.equal(st.party.find(m => m.leader).name, 'AllyOne');
+  f.advance(1000); f.Brain.act('party_mode', { on: false }); assert.equal(f.Hunt.cfg().avoidKs, true);
+});
+test('a blocked target that will not settle is dropped and hunting goes on; only a third drop in 5 minutes stops', () => {
+  const f = fixture(); f.Hunt.start();
+  const drop = gid => {
+    const target = { gid, kind: 'monster', name: 'Wing Tribe', level: 78, regionId: 1, x: 150, z: 100, attackFlags: 16, appearanceState: [0] };
+    f.World.ents.set(gid, target);
+    f.Chase.s = { gid, phase: 'abandon', at: 0, abandonAt: 0, epoch: f.World.epoch, origin: {}, target: { ...target }, route: [], index: 0, released: false };
+    f.World.gp.target = gid; f.World.isCasting = () => true; // a cast that never settles
+    return f.Chase.drive(target);
+  };
+  assert.equal(drop(901), true);
+  assert.equal(f.Hunt.running, true, 'one stuck target does not stop the hunt');
+  assert.ok(f.Hunt.banned(f.Hunt.ban, 901), 'that target is banned'); assert.equal(f.Chase.s, null);
+  f.advance(60000); drop(902); assert.equal(f.Hunt.running, true);
+  f.advance(60000); drop(903); assert.equal(f.Hunt.running, false, 'three in five minutes: the game state is stuck, stop for the supervisor');
+});
+test('monster hunt turns on auto-start so a reconnect resumes it', () => {
+  const f = monsterFixture(); f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  f.MonsterHunt.hunt(501, 0); assert.equal(f.Hunt.cfg().autoStart, true);
+});
+test('the LLM commander is off until the player switches it on, and hands and chat have their own switches', () => {
+  const f = monsterFixture();
+  assert.equal(f.Brain.act('start').ok, false, 'off by default');
+  assert.equal(JSON.stringify(f.Brain.configure({ hands: 'yes', goal: 5 })), JSON.stringify({ enabled: false, hands: false, chat: false, goal: '' }), 'the panel only sets booleans and a text goal');
+  assert.match(f.Brain.act('start').message, /switched off/);
+  f.Brain.cfg().enabled = true;
+  f.advance(1000); const move = f.Brain.act('move_to', { dxM: 5, dzM: 0 });
+  assert.equal(move.ok, false); assert.match(move.message, /Hands actions are switched off/);
+  f.advance(1000); assert.match(f.Brain.act('say', { text: 'hi' }).message, /Chat is switched off/);
+  f.advance(1000); assert.match(f.Brain.act('trade', {}).message, /Unknown action/, 'no trade, drop or alchemy');
+  f.advance(1000); assert.match(f.Brain.act('drop_item', {}).message, /Unknown action/);
+});
+test('the LLM state is compact and complete, and its feed only returns what is new', () => {
+  const f = monsterFixture(); f.Brain.cfg().enabled = true;
+  f.World.ents.set(77, { gid: 77, kind: 'monster', name: 'Desert Wolf', level: 30, regionId: 1, x: 150, z: 100, attackFlags: 16, appearanceState: [0] });
+  f.Log.info('Something happened.');
+  const st = f.Brain.state();
+  assert.equal(st.character.level, 30); assert.equal(st.inWorld, true);
+  assert.equal(st.nearby.monsters[0].gid, 77); assert.equal(st.nearby.monsters[0].distM, 5);
+  assert.equal(st.bag.reverseScrolls, 2); assert.equal(st.bag.returnScrolls, 3);
+  assert.ok(st.feed.some(e => /Something happened/.test(e.text)));
+  assert.equal(f.Brain.state(st.feedSeq).feed.length, 0, 'nothing new since');
+  assert.ok(JSON.stringify(st).length < 20000, 'small enough for every prompt');
+});
+test('LLM commander actions drive the bot: monster hunt, potions, hunt filter, goal and notes', () => {
+  const f = monsterFixture(); f.Brain.cfg().enabled = true;
+  let r = f.Brain.act('find_monsters', { query: 'wolf' }); assert.equal(r.ok, true); assert.equal(r.monsters[0].name, 'Desert Wolf');
+  f.advance(1000); r = f.Brain.act('monster_areas', { name: 'desert wolf' }); assert.equal(r.areas[0].spawns, 12);
+  f.advance(1000); r = f.Brain.act('hunt_monster', { name: 'Desert Wolf', area: 0 }); assert.equal(r.ok, true, r.message);
+  assert.equal(f.Hunt.cfg().include, 'Desert Wolf'); assert.ok(f.botActive());
+  f.advance(1000); r = f.Brain.act('set_potions', { hpPct: 70, mpPct: 300 }); assert.equal(f.Settings.profile.potion.hp.pct, 70); assert.equal(f.Settings.profile.potion.mp.pct, 95, 'clamped');
+  f.advance(1000); f.Brain.act('set_hunt', { radius: 40 }); assert.equal(f.Hunt.cfg().radius, 400);
+  f.advance(1000); f.Brain.act('set_goal', { goal: 'Reach level 40' }); assert.equal(f.Brain.state().goal, 'Reach level 40');
+  f.advance(1000); f.Brain.act('note', { text: 'Wolves pay best here.' }); assert.ok(f.notices.some(n => /Wolves pay best/.test(n)));
+  assert.ok(f.Brain.state().feed.some(e => /LLM: hunt_monster/.test(e.text)), 'every action is in the feed');
+  f.advance(100); assert.match(f.Brain.act('note', { text: 'x' }).message, /Too fast/);
+  f.advance(1000); f.Brain.act('stop'); assert.equal(f.botActive(), false);
+});
+test('LLM hands actions send real commands, pause automation and keep the supervisor off until the hold ends', () => {
+  const f = monsterFixture(); const b = f.Brain.cfg(); b.enabled = b.hands = true;
+  f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  f.MonsterHunt.hunt(501, 0); f.Town.cfg().enabled = false; f.Controller.tick(); assert.equal(f.Hunt.running, true);
+  f.commands.length = 0; f.advance(1000);
+  const r = f.Brain.act('move_to', { dxM: 10, dzM: 0 }); assert.equal(r.ok, true, r.message);
+  const mv = f.commands.filter(c => c.kind === 'move').pop(); assert.ok(mv); assert.equal(mv.destination.x, 1400, 'the halt first, then the move');
+  assert.equal(f.Hunt.running, false, 'automation paused'); assert.ok(f.Brain.holding());
+  f.advance(30000); f.Controller.tick(); assert.equal(f.Hunt.running, false, 'the supervisor does not take it back during the hold');
+  f.advance(1000); assert.match(f.Brain.act('move_to', { dxM: 500 }).message, /at most 100 m/);
+  f.advance(1000); assert.match(f.Brain.act('use_item', { slot: 20 }).message, /travel scrolls/);
+  f.World.ents.set(80, { gid: 80, kind: 'monster', name: 'Desert Wolf', level: 30, regionId: 1, x: 1320, z: 1250, attackFlags: 16, appearanceState: [0] });
+  f.advance(1000); assert.equal(f.Brain.act('attack', { gid: 80 }).ok, true);
+  assert.ok(f.commands.some(c => c.kind === 'attack' && c.gid === 80));
+  f.advance(1000); f.Brain.act('resume'); assert.equal(f.Brain.holding(), false); assert.equal(f.botActive(), true, 'resume hands back to the bot');
+  b.chat = true; f.advance(1000); f.commands.length = 0;
+  assert.equal(f.Brain.act('say', { text: 'hello\nthere', to: 'Friend' }).ok, true);
+  const chat = f.commands.find(c => c.kind === 'chat'); assert.equal(chat.channel, 2); assert.equal(chat.target, 'Friend'); assert.equal(chat.text, 'hello there');
 });
 
 test('a walk that starts on a blocked tile or against a wall steps out to open ground first, never through the wall', () => {

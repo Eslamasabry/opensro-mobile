@@ -158,6 +158,9 @@ parts = [header, utils, (base / 'lean-settings.js').read_text(encoding='utf-8'),
          (base / 'lean-supervisor.js').read_text(encoding='utf-8'),
          (base / 'lean-goldfarm.js').read_text(encoding='utf-8'),
          (base / 'lean-monsterhunt.js').read_text(encoding='utf-8'),
+         (base / 'lean-brain.js').read_text(encoding='utf-8'),
+         (base / 'lean-dungeon-nav.js').read_text(encoding='utf-8'),
+         (base / 'lean-assist.js').read_text(encoding='utf-8'),
          (base / 'lean-boot.js').read_text(encoding='utf-8'), '})();\n']
 output = '\n\n'.join(parts).replace('[SRO Asistan]', '[NIX]')
 output = english_only(output)

@@ -170,3 +170,22 @@ Navigation.escapeCandidates = function( from ) {
 	}
 	return out.sort( ( a, b ) => dist2D( from, a ) - dist2D( from, b ) ).slice( 0, PURSUIT_NAV.candidates );
 };
+
+/*
+================
+Mobile fork: the game's clipper checks every pursuit line
+
+Navigation.segment has always asked clipQuery for the native verdict, but nothing
+installed one, so pursuit judged lines by the flat grid alone: terrain tiles and
+object walls in 2D, blind to slopes and cliffs. A monster across a mountain looked
+"direct", the attack ran into the mountainside, and Chase only found out after the
+stall. With the clipper loaded (lean-clip-route.js) every line is clipped the way
+the server moves the character; without it the flat answer stands as before.
+================
+*/
+Navigation.setClipQuery( ( { from, to, epoch, revision } ) => {
+	const pass = { pose: { ...to, y: Number.isFinite( to.y ) ? to.y : 0 }, epoch, revision };
+	if ( !ClipRoute.ready || !ClipRoute.clipper || !Number.isFinite( from.y ) ) return pass;
+	const end = ClipRoute.chord( from, to );
+	return end ? { ...pass, pose: { ...end, y: pass.pose.y } } : null;
+} );

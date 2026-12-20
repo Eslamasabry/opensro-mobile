@@ -41,6 +41,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -297,7 +298,71 @@ private fun BotPage(model: GameModel, host: PanelHost) {
         ActionRow("Fold NIX window", "Same as F7") { model.sendHotkey(BotHotkeyAction.FOLD_F7) }
     }
 
+    LlmCommanderGroup(model)
+
     BotProfileGroup(host)
+}
+
+/** The local control API for an external LLM commander (tools/brain), and the bot's own switches for it. */
+@Composable
+private fun LlmCommanderGroup(model: GameModel) {
+    val s = model.settings
+    val b = model.brainConfig
+    val context = LocalContext.current
+    LaunchedEffect(s.llmCommander) { if (s.llmCommander) model.refreshBrainConfig() }
+    SettingsGroup("LLM commander") {
+        SwitchRow(
+            title = "Control API",
+            subtitle = if (s.llmCommander) {
+                if (model.brainServer.running) "Listening on ${if (s.llmRemote) "all networks" else "this phone"}, port ${model.brainServer.port}" else model.brainServer.lastError.ifBlank { "Starting…" }
+            } else "Lets an LLM brain (Claude Code, Codex, opencode, Gemini or an API) read the game and give orders",
+            checked = s.llmCommander,
+            onCheckedChange = { model.updateSettings(s.copy(llmCommander = it)) },
+        )
+        if (s.llmCommander) {
+            GroupDivider()
+            SwitchRow("Allow actions", "Off: the brain can only watch", b.enabled) { model.setBrainSwitch("enabled", it) }
+            GroupDivider()
+            SwitchRow("Hands", "Single moves, targets, skills, items and NPC talk; pauses automation while it drives", b.hands) { model.setBrainSwitch("hands", it) }
+            GroupDivider()
+            SwitchRow("Chat", "Lets it whisper and talk in general chat", b.chat) { model.setBrainSwitch("chat", it) }
+            GroupDivider()
+            var goal by remember(b.goal) { mutableStateOf(b.goal) }
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                OutlinedTextField(
+                    value = goal,
+                    onValueChange = { goal = it.take(500) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Goal for the brain") },
+                    placeholder = { Text("e.g. Reach level 40, keep 2M gold") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SroColors.GoldPrimary,
+                        unfocusedBorderColor = SroColors.GoldDim,
+                        focusedTextColor = SroColors.TextPrimary,
+                        unfocusedTextColor = SroColors.TextPrimary,
+                    ),
+                )
+                if (goal != b.goal) {
+                    TextButton(onClick = { model.setBrainGoal(goal) }) { Text("Save goal", color = SroColors.GoldPrimary) }
+                }
+            }
+            GroupDivider()
+            SwitchRow("Reachable from other devices", "For a brain on a PC on the same network; keep off otherwise", s.llmRemote) {
+                model.updateSettings(s.copy(llmRemote = it))
+            }
+            GroupDivider()
+            val host = if (s.llmRemote) (com.opensro.mobile.session.BrainServer.lanAddresses().firstOrNull() ?: "this-phone-ip") else "127.0.0.1"
+            val livePort = model.brainServer.port.takeIf { it > 0 } ?: s.llmPort
+            val pairing = "--url http://$host:$livePort --token ${s.llmToken}"
+            ActionRow("Copy pairing", "Paste into opensro-brain: $host:$livePort, token ${s.llmToken.take(4)}…", trailing = "⧉") {
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("opensro-brain pairing", pairing))
+                model.notify("Pairing copied.")
+            }
+            GroupDivider()
+            ActionRow("New token", "Disconnects every paired brain", destructive = true) { model.newBrainToken() }
+        }
+    }
 }
 
 /** NIX won't hunt until gear is reviewed after a manual weapon/shield move interrupted a buff swap. */
@@ -478,6 +543,15 @@ private fun GamepadBindingRow(button: GamepadButton, bindingId: String, onChange
 private fun DisplayPage(model: GameModel, host: PanelHost) {
     val s = model.settings
     PageTitle("Display & background")
+    LaunchedEffect(Unit) { model.refreshRendering() }
+
+    SettingsGroup("Performance") {
+        SwitchRow(
+            "Pause game drawing",
+            "Black screen while the bot plays: much less heat, battery and lag. The game keeps running; switch off to see it again.",
+            model.renderingPaused,
+        ) { model.pauseRendering(it) }
+    }
 
     SettingsGroup("Screen") {
         SwitchRow("Full screen", "Hide the status and navigation bars", s.immersiveMode) {
@@ -606,6 +680,8 @@ private fun SystemPage(model: GameModel) {
     LaunchedEffect(Unit) { model.runDiagnostics() }
 
     PageTitle("System", "OpenSRO Mobile $appVersion")
+
+    LlmCommanderGroup(model)
 
     SettingsGroup("Bot") {
         SwitchRow("NIX bot", "Bundled NIX ${BundledBot.version ?: ""} with Gold Farm. Turning this off reloads the game.", s.botScriptMode == BotScriptMode.NIX) { on ->

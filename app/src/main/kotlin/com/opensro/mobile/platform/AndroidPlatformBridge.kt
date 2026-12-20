@@ -83,6 +83,10 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             autoRecover = prefs.getBoolean(KEY_AUTO_RECOVER, true),
             controlScale = prefs.getFloat(KEY_CONTROL_SCALE, 1.0f).coerceIn(0.8f, 1.5f),
             gamepadBindings = GamepadDefaults.decode(prefs.getString(KEY_GAMEPAD_BINDINGS, null)),
+            llmCommander = prefs.getBoolean(KEY_LLM_COMMANDER, false),
+            llmRemote = prefs.getBoolean(KEY_LLM_REMOTE, false),
+            llmPort = prefs.getInt(KEY_LLM_PORT, 8765).coerceIn(1024, 65535),
+            llmToken = prefs.getString(KEY_LLM_TOKEN, "").orEmpty(),
         )
     }
 
@@ -107,11 +111,19 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_AUTO_RECOVER, settings.autoRecover)
             .putFloat(KEY_CONTROL_SCALE, settings.clampedScale())
             .putString(KEY_GAMEPAD_BINDINGS, GamepadDefaults.encode(settings.gamepadBindings))
+            .putBoolean(KEY_LLM_COMMANDER, settings.llmCommander)
+            .putBoolean(KEY_LLM_REMOTE, settings.llmRemote)
+            .putInt(KEY_LLM_PORT, settings.llmPort.coerceIn(1024, 65535))
+            .putString(KEY_LLM_TOKEN, settings.llmToken)
             .apply()
     }
 
     private companion object {
         const val PREFS_NAME = "opensro_prefs"
+        const val KEY_LLM_COMMANDER = "llm_commander"
+        const val KEY_LLM_REMOTE = "llm_remote"
+        const val KEY_LLM_PORT = "llm_port"
+        const val KEY_LLM_TOKEN = "llm_token"
         const val KEY_SERVER_PRESET = "server_preset"
         const val KEY_CUSTOM_URL = "custom_url"
         const val KEY_ORIENTATION = "orientation_mode"

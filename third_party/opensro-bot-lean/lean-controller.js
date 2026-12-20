@@ -299,8 +299,18 @@ const Controller = {
     return true;
   },
   returnAfterRevive() {
+    // Raised where it fell: no revive of its own was sent (Hunt.revived) and no world reload came (resumeAfterRevive).
+    const raisedInPlace = !this.resumeAfterRevive && !Hunt.revived;
     this.resumeAfterRevive = false;
     Hunt.deathAt = 0; Hunt.revived = false; Hunt.targetGid = 0;
+    // Mobile fork: a resurrection by a party member leaves the character where it fell, not in town. The revival town
+    // trip then waited forever for a town arrival (seen live in the Qin-Shi Tomb). Outside a town: keep following the
+    // member when following one, else walk back to the spot.
+    const here = World.pose();
+    if (raisedInPlace && here && !Town.detect(here)) {
+      if (Settings.profile.trace?.enabled) { if (!Hunt.running) Hunt.start(); Log.info('Resurrected in place; staying with ' + (Settings.profile.trace.name || 'the party') + '.'); return; }
+      if (Settings.profile.hunt.center) { WalkBack.start(true); return; }
+    }
     if (Town.autoRevive()) Town.begin(true);
     else if (Settings.profile.hunt.center) WalkBack.start(true);
     else Hunt.stop('No saved hunting spot for revival return.');
