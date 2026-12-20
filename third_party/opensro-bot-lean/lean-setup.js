@@ -16,6 +16,34 @@ const SETUP_PRESETS = {
 };
 const Setup = {
   box: null, rows: null, score: null, key: '', townPick: '', preview: null, previewNote: null, previewList: null,
+  // Explicit mobile start. Never replace an existing destination or start a second activity.
+  autoBlock() {
+    if (!World.inWorld() || !World.charName) return 'Enter the game to start';
+    if (Settings.profileKey !== 'profile:' + World.charName || !World.pose() ||
+        !Array.isArray(World.gp?.inventory) || World.gp.inventoryPending) return 'Waiting for character data';
+    if (botActive() || Trade.run || Reconnect.active() || Restock.recording || BuffGear.run || BuffGear.recovery)
+      return 'Finish the current activity first';
+    if (World.gp.stall?.phase && World.gp.stall.phase !== 'none') return 'Close the stall first';
+    if (World.isDead()) return 'Revive before starting';
+    if (!Hunt.cfg().center && Town.detect(World.pose())) return 'Choose a hunting spot outside town';
+    if (!Settings.profile.macro.normalAttack && !this.skills()) return 'Pick attack skills in Combat';
+    if (Town.cfg().enabled) return Town.validate() || '';
+    return '';
+  },
+  autoHunt() {
+    const reason = this.autoBlock();
+    if (reason) return UI.toast(reason, 'warn');
+    const h = Hunt.cfg();
+    if (!h.center && !Hunt.setCenter()) return UI.toast('Could not save the hunting spot.', 'warn');
+    Controller.resumeHunting('Auto hunt');
+    if (!botActive()) return;
+    h.autoStart = h.retry = h.supervise = h.antiStuck.enabled = true;
+    Settings.saveProfile();
+    RunIntent.set(true);
+    AutoStart.cancel();
+    Retry.stop = null;
+    UI.toast('Auto hunt started. Stop all keeps this character stopped.');
+  },
   // Skill groups in all attack rotations.
   skills() {
     const seen = new Set();

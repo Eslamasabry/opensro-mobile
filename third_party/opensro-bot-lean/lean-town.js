@@ -2,7 +2,8 @@
 // Without a reverse scroll (or with Back to the hunting spot: Walk) the trip ends after the services and WalkBack walks back.
 // The reverse scroll is used from the bag: an item-use that carries the choice, 2 last recall point, 3 death.
 // Since 2026-11-29 the world statues no longer offer it (opensro #4723). See OpenSRO action/reversereturn.go, 6971B0.
-const TOWN_REVERSE = { recall: 2, death: 3 };
+// Mobile fork: 5 is the player's saved location (opensro reverse-user-point.ts), always offered by the server.
+const TOWN_REVERSE = { recall: 2, death: 3, user: 5 };
 // An inventory transaction the game never answered: how long to wait for the game to settle before reloading the page.
 const TOWN_SETTLE_MS = 60000;
 // Such a reload is done at most once in this time, so a game that never answers cannot reload the page in a loop.
@@ -17,7 +18,7 @@ const TOWN_SERVICE_OF = { store: 'storage', buy: 'vendor', sell: 'smith', ammo: 
 Cmd.itemUseReverse = function (slot, choice) {
   const gp = World.gp, item = gp?.inventory?.find(i => i.slot === slot);
   if (!item || gp.inventoryPending || World.isDead() || (item.typeFlags & 0xfffc) !== 0x19ec || !Object.values(TOWN_REVERSE).includes(choice) || !this.spaced('item-use')) return false;
-  return this.raw({ kind: 'item-use', slot, reverseChoice: choice }, choice === TOWN_REVERSE.death ? 'Town: reverse to death location' : 'Town: reverse to last return-scroll point');
+  return this.raw({ kind: 'item-use', slot, reverseChoice: choice }, choice === TOWN_REVERSE.death ? 'Town: reverse to death location' : choice === TOWN_REVERSE.user ? 'Town: reverse to the saved location' : 'Town: reverse to last return-scroll point');
 };
 const Town = {
   trip: null, lastScrollPoint: null, deathPoint: null, message: 'Town cycle off.',
@@ -453,11 +454,13 @@ const Town = {
     // The death spot is used only when it lies inside the hunting area: hunting starts again only from there. A death
     // further away (or an unknown hunting area) reverses to the last return-scroll point instead.
     const H = Hunt.cfg(), deathInArea = !!(this.deathPoint && H.center && dist2D(this.deathPoint, H.center) <= H.radius);
-    const reverseChoice = revival && this.cfg().deathReturn === 'death' && deathInArea ? TOWN_REVERSE.death : TOWN_REVERSE.recall;
+    // Mobile fork: a saved reverse location inside the hunting area is the exact way back, whatever the last recall was.
+    const saved = World.gp?.reverseUserPoint, savedInArea = !!(saved && H.center && dist2D(saved, H.center) <= H.radius);
+    const reverseChoice = revival && this.cfg().deathReturn === 'death' && deathInArea ? TOWN_REVERSE.death : savedInArea ? TOWN_REVERSE.user : TOWN_REVERSE.recall;
     if (revival && this.cfg().deathReturn === 'death' && !deathInArea) Log.info('Died outside the hunting area: reversing to the last return-scroll point so hunting can start again.');
     // Started in town: the pose is the town, not the hunt. The reverse scroll goes back to the last scroll point.
     const inTown = this.inTown(revival);
-    const origin = revival || inTown ? (reverseChoice === TOWN_REVERSE.death ? this.deathPoint || Hunt.cfg().center : this.lastScrollPoint || Hunt.cfg().center) : World.pose();
+    const origin = reverseChoice === TOWN_REVERSE.user ? { regionId: saved.regionId, x: saved.x, y: saved.y || 0, z: saved.z } : revival || inTown ? (reverseChoice === TOWN_REVERSE.death ? this.deathPoint || Hunt.cfg().center : this.lastScrollPoint || Hunt.cfg().center) : World.pose();
     if (!origin) return this.fail(inTown ? 'No saved hunting point to return to; set the hunting area first.' : 'No saved hunting point for revival return.');
     if (!this.walks() && !this.scroll(0x19ec)) Log.info(MallBuyer.reverseBlocked() ? 'No reverse return scroll: the trip walks back to the hunting spot after the services.' : 'No reverse return scroll: one is bought from the Item mall after the services.');
     if (revival) Hunt.running = true;
@@ -468,7 +471,7 @@ const Town = {
     const why = revival ? 'returning after a death' : this.reason() || 'started by you';
     this.lastTrip = { why, at: now() };
     this.trip = { phase: 'recall', at: now(), started: now(), origin: { ...origin }, revival, inTown, reverseChoice, why,
-      huntArea: (revival || inTown) && !(reverseChoice === TOWN_REVERSE.death && this.deathPoint) && Hunt.cfg().center ? { center: { ...Hunt.cfg().center }, radius: Hunt.cfg().radius } : null,
+      huntArea: (revival || inTown || reverseChoice === TOWN_REVERSE.user) && !(reverseChoice === TOWN_REVERSE.death && this.deathPoint) && Hunt.cfg().center ? { center: { ...Hunt.cfg().center }, radius: Hunt.cfg().radius } : null,
       manualAt: Manual.lastAt, character: World.charName, petRef: Loot.pet()?.rec.refObjId,
       config: JSON.stringify(this.cfg()), leveling: !!Leveling.cfg().on, supplies: this.supplies(), sellFirst: this.sellsBag() };
     Leveling.begin(this.trip);
@@ -963,6 +966,7 @@ const Town = {
     if (!shop || shop.npc !== this.npc('vendor')?.gid || shop.error) return this.fail(shop?.error || 'Potion merchant selection changed.');
     if (!this.pendingDone(p => Restock.count(p.ref) >= p.before + p.quantity) || !this.trip || gp.inventoryPending) return;
     t.buySkipped ||= [];
+    let scrollOffer;
     let s = t.supplies.find(s => !t.buySkipped.includes(s.refObjId) && Restock.count(s.refObjId) < s.target);
     if (!s) {
       // Refill held travel scrolls from gold offers only. Never buy from Item Mall. A missing reverse scroll is not an
@@ -971,14 +975,16 @@ const Town = {
         const count = World.items().filter(i => (i.typeFlags & 0xfffc) === type).reduce((n, i) => n + (i.quantity ?? 1), 0);
         if (count >= 2) continue;
         const offer = shop.offers.find(o => (o.currency === undefined || o.currency === 1) &&
+          !t.buySkipped.includes(o.refObjId) && o.maxStack > 0 && /^\d+$/.test(String(o.price)) &&
           (o.items || o.previews || []).some(i => i.refObjId === o.refObjId && (i.typeFlags & 0xfffc) === type) &&
           (!o.contents?.length || o.contents.length === 1 && o.contents[0].refObjId === o.refObjId && o.contents[0].quantity === 1));
-        if (offer) { s = { kind: 'scroll', refObjId: offer.refObjId, target: Restock.count(offer.refObjId) + 2 - count }; break; }
+        if (offer) { scrollOffer = offer; s = { kind: 'scroll', refObjId: offer.refObjId, target: Restock.count(offer.refObjId) + 2 - count }; break; }
         if (!count && type === 0x09ec) return this.fail('Travel scrolls unavailable at this merchant. Carry spares.');
       }
     }
     if (!s) { this.enter('close-vendor'); return; }
-    const offer = shop.offers.find(o => o.refObjId === s.refObjId && (s.kind === 'scroll' || Restock.offerKind(o) === s.kind));
+    // The same item may also be listed in packages or for another currency.
+    const offer = scrollOffer || shop.offers.find(o => o.refObjId === s.refObjId && Restock.offerKind(o) === s.kind);
     if (!offer && (s.kind === 'hp' || s.kind === 'mp')) {
       // No X-Large here: buy the largest potion of this kind the merchant sells instead of stopping the town cycle.
       const price = o => toBigInt(o.price);
@@ -994,6 +1000,7 @@ const Town = {
     const before = Restock.count(s.refObjId), room = World.items().filter(i => i.refObjId === s.refObjId).reduce((n, i) => n + Math.max(0, offer.maxStack - (i.quantity ?? 1)), 0);
     let quantity = Math.min(s.target - before, offer.purchaseLimit ?? offer.maxStack, 65535, room + Math.max(0, World.freeBagSlots() - 1) * offer.maxStack);
     if (quantity < 1) return this.fail('Not enough bag space for refill and a spare transfer slot.');
+    if (!Number.isInteger(quantity) || !/^\d+$/.test(String(offer.price))) return this.fail('Invalid merchant price or quantity.');
     if (gp.progression?.gold === undefined) return this.fail('Not enough gold for potion refill.');
     // Short on gold: buy what the gold covers and carry on, instead of ending the trip in the shop.
     const price = toBigInt(offer.price), gold = toBigInt(gp.progression.gold);
@@ -1131,14 +1138,31 @@ const Town = {
       // After death the game's last scroll point need not equal the saved
       // hunt center (or an older remembered scroll point). Accept the saved
       // hunting area too, but only after confirmed, settled world travel.
-      const inHuntArea = t.phase === 'reverse-wait' && (t.revival || t.inTown) && t.huntArea &&
+      const inHuntArea = t.phase === 'reverse-wait' && (t.revival || t.inTown || t.reverseChoice === TOWN_REVERSE.user) && t.huntArea &&
         dist2D(World.pose(), t.huntArea.center) <= t.huntArea.radius;
       if (t.transition && (distance <= radius || inHuntArea) && !gp.inventoryPending && !gp.returnScroll) {
         if (t.phase === 'recall-wait') { this.lastScrollPoint = { ...t.origin }; this.arrived(); }
         else {
-          if (t.reverseChoice !== TOWN_REVERSE.death) this.lastScrollPoint = { ...World.pose() };
+          if (t.reverseChoice === TOWN_REVERSE.recall) this.lastScrollPoint = { ...World.pose() };
           this.trip = null; Hunt.targetGid = Hunt.lootGid = 0; Hunt.state = 'search'; this.restartClocks();
           this.message = 'Town service complete; hunting resumed.'; UI.toast(this.message);
+        }
+      } else if (t.phase === 'reverse-wait' && t.transition && !gp.inventoryPending && !gp.returnScroll && Number.isFinite(distance) &&
+        Hunt.cfg().center && Number.isFinite(dist2D(World.pose(), Hunt.cfg().center)) && !this.detect(World.pose())) {
+        // Mobile fork: the game reverses to its own last return-scroll point, which the bot cannot know after a reload
+        // or a scroll used elsewhere (seen live: 1089 m off). A settled field landing in this world is adopted as that
+        // point, then WalkBack (navdata route, its own distance caps) takes the character to the hunting spot.
+        const here = World.pose();
+        if (!t.landed || dist2D(t.landed.pose, here) > 3) { t.landed = { pose: { ...here }, at: now() }; this.message = 'Reverse landed away from the saved point; checking where.'; }
+        else if (now() - t.landed.at >= 3000) {
+          if (t.reverseChoice === TOWN_REVERSE.recall) this.lastScrollPoint = { ...here };
+          this.trip = null; Hunt.targetGid = Hunt.lootGid = 0; this.restartClocks();
+          const H = Hunt.cfg();
+          if (dist2D(here, H.center) <= H.radius) { Hunt.state = 'search'; this.message = 'Town service complete; hunting resumed.'; UI.toast(this.message); return true; }
+          WalkBack.start(true);
+          if (!WalkBack.active && !Travel.active) { this.message = 'Town cycle stopped: reverse landed ' + Math.round(dist2D(here, H.center) / 10) + ' m from the hunting spot and the walk back did not start.'; Hunt.stop(this.message); return true; }
+          this.message = 'Reverse landed ' + Math.round(dist2D(here, H.center) / 10) + ' m from the hunting spot; walking back.';
+          Log.info(this.message); UI.toast(this.message);
         }
       } else {
         this.message = !t.transition ? (t.scrollRequest?.accepted ? 'Scroll accepted by game; waiting for travel.' : 'Waiting for game to accept the scroll request.') : gp.inventoryPending || gp.returnScroll

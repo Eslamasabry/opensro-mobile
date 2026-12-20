@@ -80,3 +80,41 @@
 
 /* ---- minimised orb: a bigger target ---- */
 :host(.mobile) .orb{transform:scale(1.2);transform-origin:center}
+
+/* Keep the emergency stop outside the scrolling body. */
+:host(.mobile:not(.min)) .panel:not(.dialog){background:#101a20;border-left:1px solid #42535a;color:#e4ecee}
+:host(.mobile) .main-header{background:#192931;border-bottom:1px solid #38515a;flex:none}
+:host(.mobile) .main-header strong{margin-right:auto;font-weight:bold;color:#efd394}
+:host(.mobile) .main-header button.emergency{background:#46262b;color:#ffcbc4;border:1px solid #ab5756;border-radius:7px;min-height:36px;font-weight:bold}
+:host(.mobile) :is(.controls,nav,.auto-card,.subtabs,.main-header) button:where(:not(.fold,.version,.layout,.emergency)){
+  background:#22333d;border:1px solid #41545d;border-radius:7px;color:#e5edf1;text-shadow:none;box-shadow:none}
+:host(.mobile) :is(nav,.subtabs) button[aria-selected=true]{
+  background:#433925;border-color:#d7ac60;color:#ffdea1;font-weight:bold}
+:host(.mobile) nav{background:#101a20;padding-bottom:5px}
+:host(.mobile) .controls button:first-child:not(.fold,.version,.layout,.emergency),
+:host(.mobile) .auto-card button:first-child{
+  color:#08221f;background:#7de1c9;border-color:#7de1c9;font-weight:bold;min-height:44px}
+:host(.mobile) .controls button.running:first-child{background:#ffb6a6;border-color:#ffb6a6;color:#341214}
+:host(.mobile) .status{background:none;color:#d6e5ed;line-height:1.35}
+:host(.mobile) .auto-card{background:#182b34;border:1px solid #37545f;border-radius:10px;padding:12px;margin-bottom:10px;color:#c2d4dc}
+:host(.mobile) .auto-card strong{display:block;color:#fff;font-size:16px;margin-bottom:4px}
+:host(.mobile) .auto-card .row{margin-top:10px}
+:host(.mobile) .auto-card button:first-child{flex:1}
+:host(.mobile) .auto-card button:disabled{opacity:.55}
+:host(.mobile) .feedback:not(:empty){position:sticky;bottom:0;z-index:4;background:#15262e;padding:8px;border-top:1px solid #45616b}
+:host(.mobile) :focus-visible{outline:2px solid #ffd895;outline-offset:-3px}
+@media(max-width:620px){:host(.mobile:not(.min)){width:min(440px,100vw)!important}}
+
+:host(.mobile) .panel:not(.dialog)::before{display:none}
+:host(.mobile) :is(nav,.subtabs) button[aria-selected=true]{border-image:none}
+:host(.mobile) :is(nav,.subtabs) button:active,:host(.mobile) .controls button:active{filter:brightness(1.25)}
+:host(.mobile) fieldset{background:#17252c;border:1px solid #3a505b;border-radius:9px}
+:host(.mobile) fieldset legend{color:#f3cf8c}
+:host(.mobile) fieldset .muted{color:#b8cbd4}
+:host(.mobile) .controls button{font-size:13px}
+@media(max-width:380px){
+  :host(.mobile) .main-header{gap:3px;padding-left:6px;padding-right:45px}
+  :host(.mobile) .main-header button.render-toggle{margin:0;min-width:68px;font-size:12px}
+  :host(.mobile) .main-header button.emergency{padding:0 6px;font-size:13px}
+  :host(.mobile) .controls button:first-child{flex:1 1 auto}
+}

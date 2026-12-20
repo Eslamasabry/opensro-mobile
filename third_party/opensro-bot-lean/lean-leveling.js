@@ -303,7 +303,8 @@ const Leveling = {
     for (const w of this.wants(t, role)) {
       if (!w.state) {
         const offer = shop.offers.find(o => o.refObjId === w.row[0] && (o.currency === undefined || o.currency === 1) &&
-          (!o.contents?.length || o.contents.length === 1 && o.contents[0].refObjId === o.refObjId));
+          /^\d+$/.test(String(o.price)) && (o.purchaseLimit == null || o.purchaseLimit >= 1) &&
+          (!o.contents?.length || o.contents.length === 1 && o.contents[0].refObjId === o.refObjId && o.contents[0].quantity === 1));
         if (!offer) { this.skip(t, w, 'this merchant does not sell it'); return; }
         const gold = toBigInt(gp.progression?.gold ?? 0), reserve = BigInt(Math.max(0, Number(this.cfg().reserve) || 0));
         if (toBigInt(offer.price) + reserve > gold) { this.skip(t, w, 'not enough gold'); return; }
@@ -640,16 +641,23 @@ const Leveling = {
     const take = (s, list, extra, ranks) => {
       const group = s.group ?? s.id;
       if (this.blockedGroups[group] || added.has(group)) return;
+      // Weapon imbues have their own renewal timer. Never queue them as ordinary buffs.
+      if (list === M.buffs && LEVEL_IMBUE_SKILL.test(s.nameSymbol || '')) return;
+      let previous;
       if (build) {
         if (!ranks.has(group)) return;
         const tiers = fg.get(levelFamily(s)) || [], at = tiers.indexOf(group);
         if (tiers.slice(at + 1).some(g => learned.has(g))) { added.add(group); return; }
         // The lower tiers this one replaces: only those leveling put there itself.
-        for (const g of tiers.slice(0, at)) { const i = list.findIndex(e => (e.group ?? e.id) === g); if (i >= 0 && added.has(g)) list.splice(i, 1); }
+        for (const g of tiers.slice(0, at)) {
+          const i = list.findIndex(e => (e.group ?? e.id) === g && e.autoLevel === true);
+          if (i >= 0) previous = list.splice(i, 1)[0];
+        }
       } else if (!mine.has(group)) return;
       added.add(group);
       if (list.some(e => (e.group ?? e.id) === group)) return;
-      const entry = { id: s.id, group, ...extra };
+      // Retain disabled buffs, refresh timing and equipment assignments across tier changes.
+      const entry = { ...extra, ...previous, id: s.id, group, autoLevel: true };
       const place = build ? list.findIndex(e => ranks.has(e.group ?? e.id) && ranks.get(e.group ?? e.id) > ranks.get(group)) : -1;
       if (place >= 0) list.splice(place, 0, entry); else list.push(entry);
       names.push(World.skillName(s.id));

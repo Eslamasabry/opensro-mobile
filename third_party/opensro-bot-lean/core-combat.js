@@ -45,6 +45,13 @@ const Combat = {
   },
 
   init() {
+    // An unconfirmed buff on one character cannot delay the next character's first cast.
+    bus.on('character', () => {
+      this.buffCastAt.clear();
+      this.buffSeen.clear();
+      this.stuck.clear();
+      this.lastCastId = 0;
+    });
     bus.on('notice', (notice) => {
       const key = String(notice && notice.key);
       if (!/SKILL_?USE_FAIL/.test(key)) return;
@@ -156,7 +163,8 @@ const Combat = {
       if (rem < 0 && !this.buffSeen.has(b.group)) {
         gap = clamp(((m && m.durationMs) || 20000) * 0.85, 4000, 600000);
       }
-      const last = this.buffCastAt.get(b.group) || 0;
+      // A long-duration buff has no cooldown before its first cast on this page.
+      const last = this.buffCastAt.get(b.group) ?? -Infinity;
       if (now() - last < gap) continue;
       if (this.cast(id, needsTarget ? World.localGid() : 0)) {
         this.buffCastAt.set(b.group, now());

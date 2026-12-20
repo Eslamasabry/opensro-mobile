@@ -184,6 +184,7 @@ function stopAll() {
   Quest.cancel();
   const townActive = !!Town.trip;
   Town.cancel();
+  if (typeof MonsterHunt !== 'undefined') MonsterHunt.cancel(); // mobile fork
   Resurrect.cancelTrip('', true);
   Resurrect.holdUntil = 0;
   Controller.resumeAfterRevive = false;

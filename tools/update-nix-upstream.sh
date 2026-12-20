@@ -14,6 +14,13 @@ PROTECTED=(
   lean-boot.js              # skip Updates.start() in app; expose SROLean.goldFarm
   core-hunt.js              # refuse to start hunt in town without a spot
   lean-ui.js                # UI.toast records UI.lastToast; mobile mode (steppers, no drag, compact)
+  lean-leveling.js          # skill tiers, imbues and gear purchase checks
+  core-combat.js            # first buff timing
+  lean-town.js              # keep validated scroll offer
+  lean-mall.js              # close completed paid refills
+  lean.browser.test.cjs     # isolate browser tests from the news popup
+  lean-setup.js             # mobile auto hunt and readiness checks
+  lean.test.cjs             # mobile recovery and navigation regression tests
   lean-mobile.css           # ours only: mobile sheet styles
   lean-controller.js        # Start during gear review restores gear, then starts
   lean-buff-gear.js         # mobile: outside weapon moves auto-restore; logs the move

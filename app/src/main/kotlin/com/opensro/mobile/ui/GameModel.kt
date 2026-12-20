@@ -14,6 +14,9 @@ import com.opensro.mobile.model.AppSettings
 import com.opensro.mobile.model.BotActionFeedback
 import com.opensro.mobile.model.BotLiveStatus
 import com.opensro.mobile.model.FarmSpotInfo
+import com.opensro.mobile.model.MonsterArea
+import com.opensro.mobile.model.MonsterAtlasState
+import com.opensro.mobile.model.MonsterInfo
 import com.opensro.mobile.model.FarmTownOption
 import com.opensro.mobile.model.NearbyMobInfo
 import com.opensro.mobile.model.WebDiagnostics
@@ -86,6 +89,20 @@ class GameModel(
     var farmLimitBand by mutableStateOf(true)
     var farmFeedback: BotActionFeedback? by mutableStateOf(null)
         private set
+
+    // Monster hunt (the server's spawn atlas)
+    var monsterAtlas by mutableStateOf(MonsterAtlasState())
+        private set
+    var monsterQuery by mutableStateOf("")
+        private set
+    var monsters: List<MonsterInfo> by mutableStateOf(emptyList())
+        private set
+    var selectedMonster: MonsterInfo? by mutableStateOf(null)
+        private set
+    var monsterAreas: List<MonsterArea> by mutableStateOf(emptyList())
+        private set
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var atlasPolls = 0
 
     // System
     var diagnostics by mutableStateOf(WebDiagnostics(engineInfo = platformEngineSummary()))
@@ -206,6 +223,20 @@ class GameModel(
         controller?.evaluateJs(BotCommands.ACCEPT_GEAR) { pollTelemetry() }
     }
 
+    fun openAutoHunt() {
+        val c = controller ?: return notify("The game is still loading.")
+        windowPolicyTicks = WINDOW_POLICY_TICKS
+        c.evaluateJs(BotCommands.OPEN_AUTO) { raw ->
+            val result = parseCommand(raw)
+            if (result.ok && result.visible == true) {
+                nixWindowVisible = true
+                panelOpen = false
+            } else {
+                notify(result.message.ifBlank { "Could not open Auto hunt." })
+            }
+        }
+    }
+
     fun setNixWindow(visible: Boolean) {
         windowPolicyTicks = WINDOW_POLICY_TICKS
         applyNixWindow(visible)
@@ -308,6 +339,50 @@ class GameModel(
     fun clearMobFilter() {
         farmMobDraft = ""
         farmFilterAction(GoldFarmBridge.clearMobFilterJs())
+    }
+
+    // ---- monster hunt ----
+
+    /** Loads the atlas status, polling while the page fetches it, then the monster list. */
+    fun refreshMonsters() {
+        val c = controller ?: return
+        c.evaluateJs(GoldFarmBridge.monsterAtlasJs()) { raw ->
+            monsterAtlas = GoldFarmBridge.parseMonsterAtlas(raw)
+            when {
+                monsterAtlas.ready -> { atlasPolls = 0; loadMonsterList() }
+                atlasPolls++ < 20 -> mainHandler.postDelayed({ refreshMonsters() }, 1000)
+            }
+        }
+    }
+
+    private fun loadMonsterList() {
+        controller?.evaluateJs(GoldFarmBridge.monstersJs(monsterQuery)) { raw ->
+            monsters = GoldFarmBridge.parseMonsters(raw)
+        }
+    }
+
+    fun setMonsterSearch(query: String) {
+        monsterQuery = query
+        if (monsterAtlas.ready) loadMonsterList()
+    }
+
+    fun selectMonster(monster: MonsterInfo) {
+        selectedMonster = monster
+        monsterAreas = emptyList()
+        controller?.evaluateJs(GoldFarmBridge.monsterAreasJs(monster.id)) { raw ->
+            if (selectedMonster?.id == monster.id) monsterAreas = GoldFarmBridge.parseMonsterAreas(raw)
+        }
+    }
+
+    fun clearMonster() {
+        selectedMonster = null
+        monsterAreas = emptyList()
+    }
+
+    fun huntMonster(area: MonsterArea) {
+        val monster = selectedMonster ?: return
+        farmAction(GoldFarmBridge.huntMonsterJs(monster.id, area.index, farmSellGear))
+        mainHandler.postDelayed({ refreshMonsters() }, 600)
     }
 
     // ---- profile backup ----

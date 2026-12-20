@@ -109,6 +109,8 @@ const server = http.createServer((req, res) => {
     // (Their selection and window are covered by the integration tests.)
     const version = script.match(/const VERSION = '([\d.]+)';/)[1];
     await page.addInitScript(v => localStorage.setItem('sroBotLean:v1:seenVersion', JSON.stringify(v)), version);
+    // Keep the upstream one-time news window from covering controls during unrelated checks.
+    await page.addInitScript(() => localStorage.setItem('sroBotLean:v1:seenNews', JSON.stringify('headless-client-2026-12')));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.addScriptTag({ content: script });
     await page.getByText(/^NIX 1\./).waitFor();

@@ -3,12 +3,12 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/bot.lean.user.js', 'utf8');
 const isolated = source.slice(0, source.lastIndexOf('installWorkerHook();')) +
-  'globalThis.bot = {GoldFarm, AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
+  'globalThis.bot = {GoldFarm, AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, Supervisor, MonsterHunt, botActive, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
 function fixture(document, sharedStorage) {
   let time = 100000;
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
   const win = { addEventListener() {}, localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => { storage.delete(k); } } };
-  const context = { window: win, document, performance: { now: () => time }, console,
+  const context = { window: win, document, innerWidth: 1280, innerHeight: 800, performance: { now: () => time }, console,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, clearInterval() {}, setInterval(fn, ms) { intervals.push({ fn, ms }); }, AbortController, Blob, FormData, URL, Map, Set, Date, ArrayBuffer, DataView, atob,
     ImageData: class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4); } } };
   vm.createContext(context); vm.runInContext(isolated, context);
@@ -4122,6 +4122,29 @@ function mallFixture(change = {}) {
   return f;
 }
 const mallBuys = f => f.commands.filter(c => c.kind === 'mall-buy');
+test('paid refills stop at target until the next low mark, even after a target reduction', () => {
+  for (const reduced of [false, true]) {
+    const f = mallFixture(), gp = f.World.gp;
+    f.Hunt.start(); f.MallBuyer.tick();
+    assert.equal(mallBuys(f).length, 1);
+    if (reduced) f.Settings.profile.mall.hp.target = 900;
+    gp.inventory = [{slot:16,refObjId:5912,typeFlags:2284,quantity:reduced ? 1000 : 2000}];
+    gp.itemMall.revision++;
+    f.advance(2000); f.MallBuyer.tick();
+    gp.inventory[0].quantity = 800;
+    f.advance(2000); f.MallBuyer.tick();
+    assert.equal(mallBuys(f).length, 1);
+    gp.inventory[0].quantity = 500;
+    f.advance(2000); f.MallBuyer.tick();
+    assert.equal(mallBuys(f).length, 2);
+  }
+});
+test('switching characters clears cast timers and refusal history', () => {
+  const f = fixture(); f.Combat.init();
+  f.Combat.buffCastAt.set(20, 100000); f.Combat.buffSeen.add(20); f.Combat.fail(20,0);
+  f.bus.emit('character','Next');
+  assert.equal(f.Combat.buffCastAt.size + f.Combat.buffSeen.size + f.Combat.stuck.size, 0);
+});
 test('the mall buyer tops up HP from the live catalogue, one measured order at a time', () => {
   const f = mallFixture();
   f.Settings.profile.mall.budgetSilk = 300; f.World.gp.itemMall.silk = 200;
@@ -4727,6 +4750,58 @@ function smithShop(f, price) {
   gp.shop = { npc: 62, name: 'smith', offers: [{ tab: 0, slot: 4, refObjId: 74, name: 'Sword', price, currency: 1, maxStack: 1 }] };
   f.Restock.activeShop = () => gp.shop;
 }
+test('auto leveling keeps imbues out of the ordinary buff queue', () => {
+  const f = levelingSkillFixture(5);
+  buildSkills(f, GLAIVE_ROWS);
+  learnNow(f, [310, 311, 300]);
+  assert.ok(f.Settings.profile.macro.imbue);
+  assert.deepEqual(gs(f.Settings.profile.macro.buffs), [270]);
+});
+test('higher tiers retain player buff choices and do not delete manually placed attacks', () => {
+  const f = levelingSkillFixture(5), m = f.Settings.profile.macro;
+  buildSkills(f, [...GLAIVE_ROWS, [303, 273, 'CH_FIRE_GONGUP_B', false, 275]]);
+  f.Leveling.setBuild('glaive');
+  m.rotations.normal = [{id:196, group:196}];
+  learnNow(f, [196,300]);
+  Object.assign(m.buffs[0], {enabled:false, refreshS:9, gearSet:2});
+  learnNow(f, [196,197,300,303]);
+  assert.ok(gs(m.rotations.normal).includes(196));
+  assert.deepEqual(gs(m.buffs), [273]);
+  assert.equal(m.buffs[0].enabled, false);
+  assert.equal(m.buffs[0].gearSet, 2);
+  assert.equal(m.buffs[0].refreshS, 9);
+});
+test('a long buff can cast on first load and waits for confirmation before retrying', () => {
+  const f = buffGearFixture(), m = f.Settings.profile.macro;
+  m.buffSwap = false; m.buffs = [{id:20, group:20, enabled:true, mode:'hunt'}];
+  f.World.catalog.get(20).durationMs = 900000;
+  assert.equal(f.Combat.buffs(true), true);
+  f.advance(3000);
+  assert.equal(f.Combat.buffs(true), false);
+});
+test('gear purchase skips unpriced items and bundles', () => {
+  for (const change of [{price:undefined}, {contents:[{refObjId:74, quantity:2}]}]) {
+    const f = gearFixture();
+    smithShop(f, '3500');
+    Object.assign(f.World.gp.shop.offers[0], change);
+    f.Town.enter('sell'); f.Town.afterSell(); f.Leveling.shop(f.Town.trip);
+    assert.ok(!f.commands.some(c => c.kind === 'shop-buy'));
+  }
+});
+test('scroll refill retains the exact gold listing and skips unaffordable top-ups', () => {
+  for (const poor of [false,true]) {
+    const f = townFixture(), gp = f.World.gp;
+    gp.inventory.find(i => i.refObjId === 15).quantity = 50;
+    gp.inventory.find(i => i.slot === 13).quantity = 1;
+    f.Town.begin(); f.Town.enter('buy'); gp.target = 61;
+    const offer = {refObjId:200,tab:0,slot:3,maxStack:50,price:'50',currency:1,previews:[{refObjId:200,typeFlags:0x09ec}]};
+    gp.shop = {npc:61,offers:[{...offer,slot:1,currency:2},offer]};
+    if (poor) gp.progression.gold = '1';
+    f.Town.buy();
+    if (!poor) assert.equal(f.commands.at(-1).slot,3);
+    else { f.Town.buy(); assert.equal(f.Town.trip.phase,'close-vendor'); }
+  }
+});
 test('in the shop the bot buys, wears and sells back the old piece, one confirmed step at a time', () => {
   const f = gearFixture(), gp = f.World.gp;
   smithShop(f, '3500');
@@ -6286,6 +6361,56 @@ test('after an update the patch notes of every version since the last one open o
   ({ f, shown } = setup(undefined, false)); f.Updates.announce(); assert.deepEqual(shown, []); assert.match(f.notices.at(-1), /Welcome/, 'a new install gets no patch notes');
   ({ f, shown } = setup('9.0.0')); f.Updates.announce(); assert.deepEqual(shown, []); assert.match(f.notices.at(-1), /Updated to/, 'a downgrade has no notes to show');
   assert.equal(f.Updates.newer('1.2.10', '1.2.9'), true); assert.equal(f.Updates.newer('1.2.9', '1.2.10'), false); assert.equal(f.Updates.newer('x', '1.0.0'), false);
+});
+test('the Discord news notice shows once, waits for the mount and the patch notes, and is seen only when closed', () => {
+  const setup = () => {
+    const f = fixture(), state = { shown: 0, seen: null, mounted: true };
+    f.UI.showNews = onSeen => { if (!state.mounted) return false; state.shown++; state.seen = onSeen; f.UI.newsBox = { hidden: false }; return true; };
+    return { f, state, close() { f.UI.newsBox.hidden = true; state.seen(); } };
+  };
+  const key = 'sroBotLean:v1:seenNews';
+  let { f, state, close } = setup();
+  assert.equal(f.Updates.news(), true); assert.equal(state.shown, 1);
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'no second window');
+  assert.equal(f.storage.has(key), false, 'not seen until closed');
+  close(); assert.equal(JSON.parse(f.storage.get(key)), 'headless-client-2026-12');
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'seen: not shown again');
+  ({ f, state } = setup()); f.storage.set(key, JSON.stringify('headless-client-2026-12'));
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 0, 'already seen in an earlier session');
+  ({ f, state } = setup()); f.storage.set(key, JSON.stringify('older')); assert.equal(f.Updates.news(), true, 'an older id does not count');
+  ({ f, state } = setup()); state.mounted = false;
+  assert.equal(f.Updates.news(), false); assert.equal(f.storage.has(key), false, 'before mount: not marked seen');
+  assert.equal(f.timers.at(-1).ms, 4000); f.Updates.news(); assert.equal(f.timers.filter(t => t.ms === 4000).length, 1, 'one retry timer');
+  state.mounted = true; f.timers.at(-1).fn(); assert.equal(state.shown, 1, 'shown after the mount');
+  ({ f, state, close } = setup()); f.UI.notesBox = { hidden: false };
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 0, 'waits while the patch notes are open');
+  f.UI.notesBox.hidden = true; f.timers.at(-1).fn(); assert.equal(state.shown, 1, 'shown after they close');
+  ({ f, state, close } = setup()); f.Updates.news();
+  f.win.localStorage.setItem = () => { throw new Error('quota'); };
+  close(); assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'no reappearance when the write fails');
+  ({ f } = setup()); f.Updates.start(); assert.ok(f.timers.some(t => t.ms === 8000), 'start schedules the notice');
+});
+test('the news window: Join Discord, Not now and the close button all mark it seen', () => {
+  const node = () => { const n = { children: [], style: {}, hidden: false, listeners: {}, textContent: '', className: '',
+    classList: { add() {} }, setAttribute() {}, remove() {}, getBoundingClientRect: () => ({ left: 500, right: 800, top: 10, width: 300, height: 100 }),
+    append(...c) { n.children.push(...c); }, addEventListener(k, fn) { n.listeners[k] = fn; } }; return n; };
+  const all = n => [n, ...n.children.flatMap(all)];
+  for (const which of ['Join Discord', 'Not now', '×']) {
+    const f = fixture({ createElement: node }), opened = [];
+    f.UI.root = node(); f.UI.root.host = node(); f.UI.dragBy = () => {}; f.UI.fitWindow = () => {}; f.UI.front = () => {};
+    f.win.open = (...a) => opened.push(a);
+    assert.equal(f.Updates.news(), true);
+    const buttons = all(f.UI.newsBox).filter(n => n.listeners.click);
+    assert.deepEqual(buttons.map(n => n.textContent), ['×', 'Join Discord', 'Not now']);
+    assert.match(all(f.UI.newsBox).map(n => n.textContent).join('|'), /^News\||\|News\|/);
+    assert.equal(f.storage.has('sroBotLean:v1:seenNews'), false);
+    buttons.find(n => n.textContent === which).listeners.click();
+    assert.equal(f.UI.newsBox.hidden, true);
+    assert.equal(JSON.parse(f.storage.get('sroBotLean:v1:seenNews')), 'headless-client-2026-12', which);
+    assert.equal(opened.length, which === 'Join Discord' ? 1 : 0);
+    if (opened.length) assert.deepEqual(opened[0], [source.match(/const DISCORD_URL = '([^']+)'/)[1], '_blank', 'noopener,noreferrer']);
+  }
+  const f = fixture(); assert.equal(f.UI.showNews(), false, 'before mount');
 });
 test('the searching status says why no monster is eligible', () => {
   const f = fixture(), mob = (gid, extra = {}) => f.World.ents.set(gid, { gid, kind: 'monster', name: 'Wolf', level: 40, regionId: 1, x: 120, y: 0, z: 100, attackFlags: 16, appearanceState: [0], ...extra });
@@ -7925,6 +8050,30 @@ test('death return accepts the current hunt area even with an older remembered s
   assert.equal(f.Town.lastScrollPoint.x, 1500, 'death return must not overwrite the remembered recall point');
 });
 
+test('reverse landing in the field away from the guessed point walks back instead of timing out', () => {
+  const f = townFixture(); f.Hunt.start(); f.Town.detect = () => ({ key: 'town' }); f.Town.lastScrollPoint = null;
+  const hunt = { ...f.Hunt.cfg().center };
+  f.Town.begin(); f.Town.enter('reverse-wait'); f.Town.phase('entering-world');
+  f.Town.detect = () => null;
+  f.World.gp.pose = { ...f.World.gp.pose, x: hunt.x + 3000 };
+  f.Town.tick(); assert.equal(f.Town.trip?.phase, 'reverse-wait', 'waits for the landing to settle');
+  f.advance(3000); f.Town.tick();
+  assert.equal(f.Town.trip, null, f.Town.message);
+  assert.equal(f.Town.lastScrollPoint.x, hunt.x + 3000, 'adopts the game\'s real return point');
+  assert.ok(f.WalkBack.active || f.Travel.active, f.Town.message);
+  // A landing in a town, or while the scroll state is unsettled, still waits.
+  for (const blocked of ['town', 'pending', 'scroll']) {
+    const g = townFixture(); g.Hunt.start(); g.Town.detect = () => ({ key: 'town' }); g.Town.lastScrollPoint = null;
+    g.Town.begin(); g.Town.enter('reverse-wait'); g.Town.phase('entering-world');
+    if (blocked !== 'town') g.Town.detect = () => null;
+    if (blocked === 'pending') g.World.gp.inventoryPending = true;
+    if (blocked === 'scroll') g.World.gp.returnScroll = { durationMs: 30000 };
+    g.World.gp.pose = { ...g.World.gp.pose, x: g.Hunt.cfg().center.x + 3000 };
+    g.Town.tick(); g.advance(3000); g.Town.tick();
+    assert.equal(g.Town.trip?.phase, 'reverse-wait', blocked);
+  }
+});
+
 test('death arrival still requires settled travel inside the expected destination area', () => {
   for (const blocked of ['no-transition', 'pending', 'scroll', 'no-player', 'outside', 'other-world', 'ordinary-trip']) {
     const f = townFixture(); f.World.gp.pose.x = 100;
@@ -8930,6 +9079,46 @@ test('F6 minimises and restores the panel like the ×, and the game never sees t
 });
 function autoStartFixture(f = fixture()) { f.Settings.profile.hunt.autoStart = true; return f; }
 const manualMove = f => f.Hook.observers.forEach(fn => fn({ kind: 'gameplay', command: { kind: 'move' } }));
+function mobileAutoFixture() {
+  const f = fixture();
+  f.World.charName = 'Tester';
+  f.Settings.profileKey = 'profile:Tester';
+  return f;
+}
+test('mobile auto hunt saves the first field spot, enables recovery and respects a manual stop on reentry', () => {
+  const f = mobileAutoFixture(), h = f.Hunt.cfg();
+  h.center = null; h.antiStuck.enabled = false;
+  f.Town.detect = () => null;
+  f.Setup.autoHunt();
+  assert.equal(f.Hunt.running, true, f.notices.join(' '));
+  assert.equal(h.center.x, 100);
+  assert.ok(h.autoStart && h.retry && h.antiStuck.enabled);
+  assert.equal(h.onDeath, 'stop');
+  f.userStop();
+  f.AutoStart.tick(); f.advance(6000); f.AutoStart.tick();
+  assert.equal(f.Hunt.running, false);
+  assert.equal(f.RunIntent.stopped(), true);
+});
+test('mobile auto hunt walks back without moving the saved spot', () => {
+  const f = mobileAutoFixture(), h = f.Hunt.cfg();
+  h.center.x = 1400;
+  f.Setup.autoHunt();
+  assert.ok(f.WalkBack.active || f.Travel.active, f.notices.join(' '));
+  assert.equal(h.center.x, 1400);
+  assert.ok(h.autoStart && h.retry);
+});
+test('mobile auto hunt leaves settings untouched for town, pending inventory, wrong profile and busy character', () => {
+  for (const block of [f => f.Town.detect = () => ({ key: 'town' }), f => f.World.gp.inventoryPending = true,
+      f => f.Settings.profileKey = 'profile:Other', f => f.Restock.recording = true,
+      f => f.World.gp.stall = { phase: 'open' }, f => f.Settings.profile.macro.normalAttack = false]) {
+    const f = mobileAutoFixture(), h = f.Hunt.cfg();
+    h.center = null;
+    block(f);
+    f.Setup.autoHunt();
+    assert.equal(h.center, null, String(block));
+    assert.ok(!h.autoStart && !h.retry && !f.Hunt.running);
+  }
+});
 test('auto-start is off by default; on, it starts hunting at the spot once the game settles, once per entry', () => {
   let f = fixture(); f.Controller.tick(); f.advance(6000); f.Controller.tick();
   assert.equal(f.Settings.profile.hunt.autoStart, false); assert.equal(f.Hunt.running, false, 'off by default');
@@ -9097,6 +9286,193 @@ test('the retry also follows a walk back that failed after a town trip', () => {
   f.WalkBack.cancel('Walk back stopped: path blocked or travel timed out.'); f.Controller.tick();
   assert.match(f.Retry.message, /path blocked or travel timed out\.\); starting again in/);
 });
+function superviseFixture(town = false) {
+  const f = town ? townFixture() : fixture(); f.Settings.profile.hunt.retry = f.Settings.profile.hunt.supervise = true;
+  if (!town) f.Hunt.start();
+  f.World.charName = 'Hero'; f.RunIntent.set(true); f.Controller.tick();
+  const stop = reason => { f.Hunt.stop(reason); f.Controller.tick(); };
+  return { f, stop };
+}
+test('Auto hunt recovers quickly and backs off instead of giving up on the same reason twice', () => {
+  const { f, stop } = superviseFixture();
+  stop('Town cycle stopped: Scroll arrival timed out.');
+  assert.match(f.Retry.message || f.Diagnostics.main(), /recovering in 15 s/);
+  f.advance(14000); f.Controller.tick(); assert.equal(f.Hunt.running, false);
+  f.advance(2000); f.Controller.tick(); assert.equal(f.Hunt.running, true, 'back after 15 s, not 2 minutes');
+  stop('Town cycle stopped: Scroll arrival timed out.');
+  f.advance(29000); f.Controller.tick(); assert.equal(f.Hunt.running, false, 'second try waits longer');
+  f.advance(2000); f.Controller.tick(); assert.equal(f.Hunt.running, true, 'the same reason twice is recovered, not final');
+  // Busy is not healthy: 10 minutes without kills keeps the streak.
+  f.advance(10 * 60000); f.Controller.tick();
+  stop('Town cycle stopped: Scroll arrival timed out.'); f.advance(16000); f.Controller.tick();
+  assert.equal(f.Hunt.running, false, 'a long failing cycle keeps backing off');
+  f.advance(50000); f.Controller.tick(); assert.equal(f.Hunt.running, true);
+  // Hunting in the area with kills for 5 minutes clears the streak: the next stop is again quick.
+  f.Supervisor.tick(); f.advance(5 * 60000); f.Stats.session.kills += 3; f.Supervisor.tick();
+  assert.equal(f.Supervisor.streak, 0);
+  stop('Town cycle stopped: Scroll arrival timed out.'); f.advance(16000); f.Controller.tick();
+  assert.equal(f.Hunt.running, true);
+});
+test('Auto hunt treats quest visits as activities and stops after too many recoveries in two hours', () => {
+  let { f, stop } = superviseFixture();
+  for (let n = 0; n < 10; n++) { stop('visiting a quest NPC'); f.advance(60000); f.Hunt.start(); f.Controller.tick(); }
+  assert.equal(f.Supervisor.streak, 0, 'quest visits are not failures'); assert.equal(f.Retry.stop, null);
+  ({ f, stop } = superviseFixture());
+  for (let n = 1; n <= 12; n++) {
+    stop('Chase failed ' + n); f.advance(16000); f.Controller.tick(); assert.equal(f.Hunt.running, true, 'try ' + n);
+    f.Supervisor.tick(); f.advance(5 * 60000); f.Stats.session.kills += 3; f.Supervisor.tick(); // healthy in between
+  }
+  stop('Chase failed 13'); f.advance(700000); f.Controller.tick();
+  assert.equal(f.Hunt.running, false); assert.match(f.Retry.message, /12 recoveries in two hours/);
+});
+test('Auto hunt recalls to town at most twice an hour, and never around a trap', () => {
+  const { f, stop } = superviseFixture(true);
+  f.Town.cancel(); f.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; f.pet.inventory = [];
+  f.Town.detect = () => null; f.World.gp.pose.x = 3000; f.Controller.tick();
+  assert.equal(f.Supervisor.plan('character cannot move (trapped): wall'), 'resume', 'the trap owns its recall');
+  f.Retry.note('clock'); const at = f.Retry.reasonAt;
+  f.Supervisor.history = [{ plan: 'town', at }, { plan: 'town', at }];
+  assert.equal(f.Supervisor.plan('Walk back stopped: no progress towards the hunting spot.'), 'resume', 'third recall within the hour');
+  f.Supervisor.history = [];
+  assert.equal(f.Supervisor.plan('Walk back stopped: no progress towards the hunting spot.'), 'town');
+});
+
+test('Auto hunt gives up only after eight failed recoveries in a row', () => {
+  const { f, stop } = superviseFixture();
+  for (let n = 1; n <= 8; n++) { stop('Chase failed ' + n); f.advance(600001); f.Controller.tick(); assert.equal(f.Hunt.running, true, 'try ' + n); }
+  stop('Chase failed 9'); f.advance(600001); f.Controller.tick();
+  assert.equal(f.Hunt.running, false); assert.match(f.Retry.message, /could not recover after 8 tries/);
+});
+test('Auto hunt keeps the player\'s and the safety stops final', () => {
+  for (const reason of ['out of HP potions', 'inventory full', 'character died', 'Town cycle stopped: Manual control interrupted the trip.',
+    'Town cycle stopped: Not enough gold for potion refill.', 'Potion restock: Inventory full; make room for potions.', 'Town cycle stopped: Carry gold for potions, storage and repairs.', 'Town cycle stopped: Final supply, repair or travel-scroll check failed.', 'Town cycle stopped: Return scroll missing.', 'Town cycle stopped: No saved hunting spot to walk back to.']) {
+    const { f, stop } = superviseFixture(); stop(reason); f.advance(700000); f.Controller.tick();
+    assert.equal(f.Hunt.running, false, reason); assert.match(f.Retry.message, /needs you/, reason);
+  }
+  const { f, stop } = superviseFixture(); stop('Chase failed'); f.userStop(); f.advance(700000); f.Controller.tick();
+  assert.equal(f.Hunt.running, false, 'Stop all wins over a pending recovery');
+  const plain = retryFixture(); plain.stop('Town cycle stopped: Inventory transaction timed out.');
+  assert.match(plain.f.Retry.message, /starting again in 120 s/, 'without Auto hunt the old retry is unchanged');
+});
+test('Auto hunt escalates a stuck or failed walk to a town recall, then walks back from town', () => {
+  const { f, stop } = superviseFixture(true);
+  f.Town.cancel(); f.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; f.pet.inventory = [];
+  f.Town.detect = () => null; f.World.gp.pose.x = 3000; f.Controller.tick(); assert.equal(f.Town.trip, null, f.Town.message);
+  stop('stuck: no progress after 3 recoveries'); f.advance(16000); f.Controller.tick();
+  assert.ok(f.Town.trip, f.Retry.message); assert.equal(f.Town.trip.recovery, true, 'a recovery trip ends in town');
+  assert.equal(f.Supervisor.lastPlan, 'town');
+  // The trip ends in town as recovery trips do; the supervisor walks back from there within seconds.
+  f.Town.detect = () => ({ key: 'town' }); f.Town.trip.phase = 'reverse'; f.Town.tick();
+  assert.equal(f.Town.trip, null); assert.equal(f.Hunt.running, false);
+  f.Controller.tick(); f.advance(3500); f.Controller.tick();
+  assert.equal(f.Supervisor.lastPlan, 'walk');
+  assert.ok(f.WalkBack.active || f.Travel.active, f.Retry.message);
+});
+test('the Auto hunt watchdog recovers a trip that makes no progress, but leaves quiet hunting alone', () => {
+  const { f } = superviseFixture(true);
+  f.Town.detect = () => null; f.World.gp.pose.x = 3000;
+  f.Town.begin(); f.Town.enter('reverse-wait'); f.Town.trip.at = Infinity; // a wait with no timeout of its own
+  f.Controller.tick(); f.advance(7 * 60000); f.Controller.tick(); assert.ok(f.Town.trip, 'not yet');
+  f.advance(61000); f.Supervisor.tick();
+  assert.equal(f.Town.trip, null, 'no progress for 8 minutes ends the trip');
+  f.Supervisor.tick(); assert.match(f.Retry.message, /no progress for 8 minutes/);
+  const g = superviseFixture().f; g.Controller.tick();
+  for (let i = 0; i < 12; i++) { g.advance(60000); g.Supervisor.tick(); }
+  assert.equal(g.Hunt.running, true, 'an empty hunting spot is not a stall');
+});
+
+function monsterFixture({ scroll = true, saved = null, mapPoints = null } = {}) {
+  const f = fixture(); f.World.charName = 'Hero';
+  f.World.session = { ...(f.World.session || {}), huntingGuide: { url: 'https://example.test/atlas.json', bytes: 1 } };
+  const pts = (n, x, z, step = 60) => Array.from({ length: n }, (_, i) => ({ regionId: 1, x: x + (i % 4) * step, z: z + Math.floor(i / 4) * step }));
+  f.MonsterHunt.install({ format: 'sro-hunting-guide', version: 1, rows: [
+    { refObjId: 501, name: 'Desert Wolf', level: 30, points: [...pts(12, 1200, 1200), ...pts(4, 200, 1700), { regionId: 0x8001, x: 5, z: 5 }] },
+    { refObjId: 502, name: 'Sand Golem', level: 31, points: pts(3, 1250, 1250) },
+    { refObjId: 503, name: 'Wolf King', level: 60, points: pts(2, 200, 1700) },
+    { refObjId: 504, name: 'Rat', level: 5, points: pts(5, 100, 100) },
+  ] }, 'https://example.test/atlas.json');
+  f.World.gp.progression = { ...(f.World.gp.progression || {}), level: 30, gold: 1000000 };
+  f.World.gp.inventory = [...(f.World.gp.inventory || []).filter(i => (i.typeFlags & 0xfffc) !== 0x19ec), ...(scroll ? [{ slot: 20, refObjId: 201, typeFlags: 0x19ec, quantity: 2 }] : []), { slot: 13, refObjId: 200, typeFlags: 0x09ec, quantity: 3 }];
+  if (saved) f.World.gp.reverseUserPoint = saved;
+  if (mapPoints) f.World.gp.reverseMapPoints = mapPoints;
+  f.World.gp.pose = { regionId: 1, x: 100, y: 0, z: 100 };
+  return f;
+}
+test('monster hunt lists monsters by name and level and ranks areas by spawns, sharing and danger', () => {
+  const f = monsterFixture();
+  assert.equal(JSON.stringify(f.MonsterHunt.monsters('wolf').map(m => m.name)), '["Desert Wolf","Wolf King"]', 'name search, closest level first');
+  assert.equal(f.MonsterHunt.monsters('', 30)[0].name, 'Desert Wolf');
+  const areas = f.MonsterHunt.areas(501);
+  assert.equal(areas.length, 2, 'dungeon anchors are left out');
+  assert.equal(areas[0].spawns, 12); assert.ok(areas[0].x >= 1200 && areas[0].x <= 1400);
+  assert.ok(areas[0].otherSpawns >= 3 && areas[0].purityPct < 100, 'shared with the golems');
+  assert.equal(areas[1].danger, 2, 'the level 60 wolves make the small area dangerous');
+  assert.ok(areas[0].radius >= 300 && areas[0].radius <= 900);
+  assert.equal(f.MonsterHunt.areas(999).length, 0);
+  f.World.gp.inventory = f.World.gp.inventory.filter(i => i.typeFlags !== 0x09ec);
+  const r = f.MonsterHunt.hunt(501, 0);
+  assert.equal(r.ok, false); assert.match(r.message, /return scroll/); assert.equal(f.botActive(), false, 'nothing starts without one');
+});
+test('monster hunt reverses to the saved location in the area, then hunts only that monster', () => {
+  const f = monsterFixture({ saved: { regionId: 1, x: 1300, y: 0, z: 1250 } });
+  const r = f.MonsterHunt.hunt(501, 0);
+  assert.equal(r.ok, true, r.message);
+  const use = f.commands.find(c => c.kind === 'item-use'); assert.ok(use, 'a scroll use was sent');
+  assert.equal(use.reverseChoice, 5); assert.equal(use.slot, 20);
+  assert.equal(f.Hunt.cfg().include, 'Desert Wolf'); assert.equal(f.Settings.profile.monsterHunt.id, 501);
+  assert.ok(f.MonsterHunt.trip); assert.equal(f.Hunt.running, false, 'waits for the teleport');
+  f.bus.emit('phase', 'entering-world', 'world', false);
+  f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 }; f.Controller.tick();
+  assert.equal(f.MonsterHunt.trip, null); assert.equal(f.Hunt.running, true, f.MonsterHunt.message);
+});
+test('monster hunt uses a published map point only when it saves the walk, and walks without a scroll', () => {
+  let f = monsterFixture({ mapPoints: [{ id: 7, name: 'Oasis', regionId: 1, x: 1350, y: 0, z: 1300 }, { id: 8, name: 'Far', regionId: 1, x: 100, y: 0, z: 200 }] });
+  f.World.gp.pose = { regionId: 3, x: 1500, y: 0, z: 1500 }; // 400 m away: the map point saves the walk
+  assert.equal(f.MonsterHunt.hunt(501, 0).ok, true);
+  const use = f.commands.find(c => c.kind === 'item-use');
+  assert.equal(use.reverseChoice, 7); assert.equal(use.reverseMapPoint, 7);
+  f = monsterFixture({ scroll: false });
+  const r = f.MonsterHunt.hunt(501, 0);
+  assert.equal(r.ok, true, r.message);
+  assert.equal(f.commands.some(c => c.kind === 'item-use'), false);
+  assert.ok(f.WalkBack.active || f.Travel.active, r.message);
+});
+test('monster hunt walks when the game ignores the scroll, and Stop all cancels the teleport', () => {
+  let f = monsterFixture({ saved: { regionId: 1, x: 1300, y: 0, z: 1250 } });
+  f.MonsterHunt.hunt(501, 0); f.advance(13000); f.Controller.tick();
+  assert.equal(f.MonsterHunt.trip, null); assert.match(f.MonsterHunt.message, /did not accept/);
+  assert.ok(f.WalkBack.active || f.Travel.active);
+  f = monsterFixture({ saved: { regionId: 1, x: 1300, y: 0, z: 1250 } });
+  f.MonsterHunt.hunt(501, 0); assert.ok(f.MonsterHunt.trip); assert.equal(f.botActive(), true);
+  f.userStop(); assert.equal(f.MonsterHunt.trip, null); assert.equal(f.botActive(), false);
+});
+test('Auto hunt recovery far from the monster area reverses to the saved location instead of walking', () => {
+  const f = monsterFixture({ saved: { regionId: 1, x: 1300, y: 0, z: 1250 } });
+  f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  f.MonsterHunt.hunt(501, 0); f.Town.cfg().enabled = false; f.Controller.tick(); assert.equal(f.Hunt.running, true);
+  f.World.gp.pose = { regionId: 3, x: 1500, y: 0, z: 1500 };
+  f.commands.length = 0; f.Hunt.stop('Chase failed'); f.Controller.tick(); f.advance(16000); f.Controller.tick();
+  const use = f.commands.find(c => c.kind === 'item-use');
+  assert.ok(use, f.Retry.message); assert.equal(use.reverseChoice, 5); assert.ok(f.MonsterHunt.trip);
+});
+test('hunting in the chosen area saves the reverse location once, and town trips reverse straight back to it', () => {
+  const f = monsterFixture();
+  f.World.gp.pose = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  f.MonsterHunt.hunt(501, 0); assert.equal(f.Hunt.running, true, 'already in the area');
+  f.Town.cfg().enabled = false; // no potions in this fixture: keep the town cycle out of the way
+  f.commands.length = 0; f.Controller.tick();
+  assert.equal(f.commands.filter(c => c.kind === 'item-use' && c.reverseChoice === 6).length, 1, 'location saved (free)');
+  f.Controller.tick(); assert.equal(f.commands.filter(c => c.reverseChoice === 6).length, 1, 'not twice');
+  for (let i = 0; i < 5; i++) { f.advance(61000); f.Controller.tick(); }
+  assert.equal(f.commands.filter(c => c.reverseChoice === 6).length, 3, 'a game that never confirms gets three tries');
+  f.World.gp.reverseUserPoint = { regionId: 1, x: 1300, y: 0, z: 1250 };
+  const c = f.Town.cfg(); c.enabled = true; c.arrival = { regionId: 1, x: 100, y: 0, z: 100 };
+  for (const [index, role] of ['storage', 'vendor', 'smith'].entries()) c[role] = { gid: 60 + index, refObjId: 600 + index, kind: 'npc', name: role, regionId: 1, x: 130 + index * 40, y: 0, z: 100 };
+  f.Town.begin();
+  assert.ok(f.Town.trip, f.Town.message); assert.equal(f.Town.trip.reverseChoice, 5, 'the saved location in the area is the way back');
+  assert.equal(f.Town.trip.origin.x, 1300);
+});
+
 test('a walk that starts on a blocked tile or against a wall steps out to open ground first, never through the wall', () => {
   const wall = { x: 0, y: 0, z: 0, yaw: 0, mesh: { vertices: [200,0,0,200,0,1920], edges: [0,1,0,65535,3,0] } };
   let f = fixture(); f.Navigation.capture({ kind: 'gameplay', command: { kind: 'navigation', bundle: navProduct([wall]) } });

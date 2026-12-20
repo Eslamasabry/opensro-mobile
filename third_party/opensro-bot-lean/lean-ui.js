@@ -94,6 +94,25 @@ const UI = {
     this.fitWindow(this.notesBox); this.front(this.notesBox);
     return true;
   },
+  // One-time notice beside the panel pointing to Discord. Plain text; it never pauses the bot or takes focus.
+  // onSeen runs when the player closes it (Join Discord, Not now or ×). Returns false before mount.
+  showNews(onSeen) {
+    if (!this.root) return false;
+    if (this.newsBox && !this.newsBox.hidden) return true;
+    const close = () => { this.newsBox.hidden = true; onSeen?.(); };
+    const join = this.button('Join Discord', () => { W.open(DISCORD_URL, '_blank', 'noopener,noreferrer'); close(); });
+    this.newsBox?.remove();
+    this.newsBox = this.windowFrame('News', close,
+      el('p', 'News about the new headless client is posted on our Discord. Join to follow it.'),
+      this.row(join, this.button('Not now', close)));
+    this.newsBox.classList.add('news-notice');
+    this.root.append(this.newsBox);
+    const panel = this.root.host.getBoundingClientRect(), width = Math.min(430, innerWidth - 8);
+    this.newsBox.style.left = (panel.left - width - 8 >= 0 ? panel.left - width - 8 : panel.right + 8) + 'px';
+    this.newsBox.style.top = Math.max(4, panel.top) + 'px';
+    this.fitWindow(this.newsBox); this.front(this.newsBox);
+    return true;
+  },
   // A draggable in-page window in the panel's skin. Lives in the same shadow root, so typing is protected like the panel.
   windowFrame(title, onClose, ...children) {
     const win = el('section', null, 'panel dialog'), header = el('header');
@@ -206,10 +225,101 @@ const UI = {
     if (host.hidden) { host.hidden = false; this.minimise(false); return; }
     this.minimise(!this.minimised);
   },
+  // A separate host survives hiding or folding the settings sheet. Only the handle takes touches.
+  mountFeed() {
+    const host = el('div'), prefs = this.uiPrefs();
+    host.id = 'sro-mobile-feed';
+    host.hidden = true;
+    document.documentElement.append(host);
+    const root = host.attachShadow({mode: 'open'});
+    const style = el('style', `
+      :host{position:fixed;z-index:2147483645;top:18%;left:10px;pointer-events:none;
+        font:12px/1.4 system-ui,sans-serif;color:#f2f6f7;user-select:none;text-align:left}
+      :host([hidden]),[hidden]{display:none!important}
+      section{background:#08151de0;box-shadow:0 2px 10px #0004;border-radius:9px;overflow:hidden}
+      button{display:flex;align-items:center;gap:7px;width:100%;border:0;padding:0 10px;height:36px;
+        color:#f2f6f7;background:#1c333d;font:600 13px system-ui;touch-action:none;pointer-events:auto;cursor:move}
+      b{color:#7de1c9;margin-right:auto}button:after{content:'−';color:#f3cf8c;font-size:17px}
+      button[aria-expanded=false]:after{content:'+'}
+      article{width:min(278px,78vw);padding:6px 10px 8px;box-sizing:border-box}
+      article div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      time{font-size:11px;color:#a2b6c0;margin-right:7px;font-variant-numeric:tabular-nums}
+      .totals{color:#7de1c9;font-weight:600;margin-bottom:3px}.warn{color:#ffda87}.error{color:#ffa397}
+    `);
+    const box = el('section'), handle = el('button'), state = el('span'), body = el('article');
+    const totals = el('div', '', 'totals'), lines = el('div');
+    handle.type = 'button';
+    handle.title = 'Tap to fold the feed or drag to move it';
+    handle.append(el('b', 'NIX'), state);
+    body.append(totals, lines);
+    box.append(handle, body);
+    root.append(style, box);
+    let position = prefs.feedPosition, drag, moved, character = '';
+    const place = () => {
+      if (host.hidden) return;
+      const x = Math.max(0, innerWidth - host.offsetWidth), y = Math.max(0, innerHeight - host.offsetHeight);
+      host.style.left = Math.round(position ? x * position.x : Math.min(10, x)) + 'px';
+      host.style.top = Math.round(position ? y * position.y : Math.min(innerHeight * .18, y)) + 'px';
+    };
+    const fold = value => {
+      body.hidden = value;
+      handle.setAttribute('aria-expanded', String(!value));
+      place();
+    };
+    fold(!!prefs.feedFolded);
+    handle.addEventListener('pointerdown', e => {
+      if (!e.isPrimary) return;
+      moved = false;
+      drag = {x:e.clientX, y:e.clientY, left:host.offsetLeft, top:host.offsetTop};
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener('pointermove', e => {
+      if (!drag || !e.isPrimary) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true;
+      position = {x:clamp((drag.left + dx) / Math.max(1, innerWidth - host.offsetWidth), 0, 1),
+        y:clamp((drag.top + dy) / Math.max(1, innerHeight - host.offsetHeight), 0, 1)};
+      place();
+    });
+    handle.addEventListener('lostpointercapture', () => {
+      drag = null;
+      if (moved) this.uiPrefs({feedPosition:position});
+    });
+    handle.addEventListener('click', e => {
+      if (moved && e.detail) return;
+      fold(!body.hidden);
+      this.uiPrefs({feedFolded:body.hidden});
+    });
+    new ResizeObserver(place).observe(host);
+    W.addEventListener('resize', place);
+    bus.on('log', entry => {
+      if (!World.inWorld() || entry.diagnosticOnly || !['info','warn','error'].includes(entry.level)) return;
+      if (character !== World.charName) { lines.replaceChildren(); character = World.charName; }
+      const text = String(entry.text || '').trim();
+      if (!text || /Skill icon unavailable|Searching for target|Selected target|Route check|Inventory gain observed/i.test(text)) return;
+      if (lines.lastChild?.title === text) return;
+      const row = el('div', null, entry.level);
+      row.title = text;
+      row.append(el('time', new Date(entry.at).toTimeString().slice(0, 8)), text);
+      lines.append(row);
+      while (lines.childElementCount > 3) lines.firstChild.remove();
+    });
+    this.updateFeed = () => {
+      if (character !== World.charName) { lines.replaceChildren(); character = World.charName; }
+      host.hidden = !World.inWorld();
+      if (host.hidden) return;
+      const label = this.botState().label, s = Stats.session || {};
+      const summary = (s.kills || 0) + ' kills  ·  ' + (s.items || 0) + ' items  ·  ' + goldText(s.gold || 0) + ' gold';
+      if (state.textContent !== label) state.textContent = label;
+      if (totals.textContent !== summary) totals.textContent = summary;
+    };
+  },
   mount() {
     const host = el('div'); host.id = 'sro-bot-lean';
     // Mobile fork: inside the OpenSRO Mobile app the window is a touch-sized sheet (lean-mobile.css).
     this.mobile = W.__OPENSRO_MOBILE_BOT_LOADED__ === true;
+    if (this.mobile) { this.current = 'Auto'; this.mountFeed(); }
     host.classList.toggle('mobile', this.mobile);
     document.documentElement.append(host);
     this.root = host.attachShadow({ mode: 'open' });
@@ -244,6 +354,15 @@ const UI = {
     const returnHunt = () => { WalkBack.start(true); if (WalkBack.active || Travel.active) RunIntent.set(true); };
     const controls = this.row(start, this.button('Return & hunt', returnHunt), this.button('Stop all', () => userStop()), this.button('Session', () => this.showSession()));
     controls.classList.add('controls');
+    if (this.mobile) {
+      this.runLabel = el('span', 'Start');
+      start.replaceChildren(this.runLed, this.runLabel);
+      controls.children[1].textContent = 'Return & hunt';
+      controls.children[1].title = 'Return to the saved spot and hunt';
+      const stop = controls.children[2];
+      stop.classList.add('emergency');
+      header.insertBefore(stop, fold);
+    }
     this.nav = el('nav'); this.nav.setAttribute('aria-label', 'Bot settings');
     this.buildNav();
     this.pane = el('div', null, 'pane'); this.feedback = el('div', null, 'feedback'); this.feedback.setAttribute('role', 'status');
@@ -255,7 +374,7 @@ const UI = {
     this.tip = el('div', null, 'skill-tip'); this.tip.hidden = true; this.root.append(this.tip);
     // The panel's spot is remembered across reloads (global, like the minimised icon's).
     if (!this.mobile) this.dragBy(header, host, () => { if (host.style.left) this.uiPrefs({ panel: { x: host.offsetLeft, y: host.offsetTop } }); this.fitPanel(); });
-    W.addEventListener('resize', () => { this.fitPanel(); this.applyClassic(); this.fitWindow(this.reportBox); this.fitWindow(this.notesBox); this.fitWindow(this.sessionBox); this.fitWindow(this.activityExportBox); if (this.minimised) this.placeOrb(host.offsetLeft, host.offsetTop); else if (host.style.left) this.fitWindow(host); });
+    W.addEventListener('resize', () => { this.fitPanel(); this.applyClassic(); this.fitWindow(this.reportBox); this.fitWindow(this.notesBox); this.fitWindow(this.newsBox); this.fitWindow(this.sessionBox); this.fitWindow(this.activityExportBox); if (this.minimised) this.placeOrb(host.offsetLeft, host.offsetTop); else if (host.style.left) this.fitWindow(host); });
     this.setWide(!!this.uiPrefs().wide && !this.uiPrefs().classic, false); this.applyClassic();
     this.draw(); this.update();
     this.restorePanel();
@@ -297,6 +416,10 @@ const UI = {
     if (!this.runLed) return;
     const state = this.botState(), key = state.key === 'busy' ? 'busy' : Hunt.running ? 'ok' : 'stop';
     this.runLed.dataset.state = key;
+    if (this.runLabel) {
+      this.runLabel.textContent = botActive() ? 'Stop' : 'Start';
+      this.runLed.parentNode.classList.toggle('running', botActive());
+    }
     this.runLed.parentNode.title = 'Bot ' + (key === 'stop' ? 'stopped' : 'running: ' + state.label);
   },
   // Wide window: status strip on top, page list on the left, session numbers on the right, activity log below.
@@ -594,7 +717,9 @@ const UI = {
     [...this.nav.children].forEach(b => b.setAttribute('aria-selected', String(b.textContent === this.current)));
     if (this.mobile) this.nav.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const H = () => Settings.profile.hunt, M = () => Settings.profile.macro, P = () => Settings.profile.potion, C = () => Restock.cfg();
-    if (this.current === 'Combat') {
+    if (this.mobile && this.current === 'Auto') {
+      this.drawAuto();
+    } else if (this.current === 'Combat') {
       const subtabs = el('div', null, 'subtabs');
       for (const name of ['Skills', 'Buffs & imbue', 'Hunt area']) {
         const tab = this.button(name, () => { this.combatTab = name; this.draw(); });
@@ -636,7 +761,8 @@ const UI = {
     this.update();
     this.pane.scrollTop = scroll;
     // Mobile fork: the whole sheet scrolls (lean-mobile.css); a new page starts at its top, just under the pinned tabs.
-    if (this.mobile && viewChanged) { const top = this.pane.offsetTop - this.nav.offsetHeight - 4; if (this.body.scrollTop > top) this.body.scrollTop = Math.max(0, top); }
+    if (this.mobile && viewChanged && this.current === 'Auto') this.body.scrollTop = 0;
+    else if (this.mobile && viewChanged) { const top = this.pane.offsetTop - this.nav.offsetHeight - 4; if (this.body.scrollTop > top) this.body.scrollTop = Math.max(0, top); }
   },
   // ---- Classic layout: an SBot-style frame and tab order (opt-in, screens at least 900 px wide) ----
   // Each tab is a list of the page sections above (title = the heading it gets here); a tab only exists when we have
@@ -699,12 +825,43 @@ const UI = {
     if (on !== was) { this.buildNav(); if (this.pane) this.draw(); }
     if (!this.minimised && host.style.left) this.fitWindow(host);
   },
+  drawAuto() {
+    const card = el('div', null, 'auto-card'), summary = el('strong'), note = el('div');
+    const run = this.button('Auto hunt', () => Setup.autoHunt());
+    const fix = this.button('Setup', () => this.show('Setup'));
+    const actions = this.row(run, fix);
+    card.append(summary, note, actions);
+    const H = () => Settings.profile.hunt;
+    const options = this.group('Recovery',
+      this.check('Resume on character entry', () => H().autoStart, v => {
+        H().autoStart = v;
+        if (!v) AutoStart.cancel();
+      }),
+      this.check('Retry temporary stops after 2 min', () => H().retry, v => {
+        H().retry = v;
+        if (!v) { Retry.stop = null; Retry.message = ''; }
+      }),
+      this.check('Recover when stuck', () => H().antiStuck.enabled, v => H().antiStuck.enabled = v),
+      el('p', 'Stop all cancels pending starts. Death and supply rules stay as configured.', 'muted'),
+      this.row(...['Supplies', 'Town', 'Settings'].map(name => this.button(name, () => this.show(name)))));
+    this.pane.append(card, options);
+    this.refreshers.push(() => {
+      options.disabled = !World.inWorld() || !World.charName || Settings.profileKey !== 'profile:' + World.charName;
+      const reason = Setup.autoBlock(), active = botActive();
+      summary.textContent = active ? this.botState().label : reason || 'Ready to hunt';
+      run.disabled = !!reason;
+      run.textContent = active ? 'In progress' : !reason && !H().center ? 'Save spot & hunt' : 'Auto hunt';
+      note.textContent = Retry.stop && H().retry ? Retry.status() : AutoStart.pending() ? AutoStart.status()
+        : active ? 'Resume on entry ' + (H().autoStart ? 'on' : 'off') + ' · Retry ' + (H().retry ? 'on' : 'off')
+        : 'Enables resume on entry, retries and stuck recovery. Uses your current combat settings.';
+    });
+  },
   buildNav() {
     this.nav.replaceChildren();
     const icons = { Items: 'action\\cos_cmd_inventory', Party: 'action\\icon_cha_party', Combat: 'action\\icon_cha_auto_attack', Loot: 'action\\icon_cha_autoget', Supplies: 'action\\icon_cha_recovery', Town: 'item\\etc\\mall_return_scroll', Quest: 'action\\icon_cha_camp',
       Alchemy: 'action\\icon_cha_alchemy', Trade: 'action\\icon_cha_shop', Wardrobe: 'action\\icon_cha_shop', Stall: 'action\\icon_cha_shop', Settings: 'action\\icon_cha_helper', Setup: 'action\\icon_cha_camp' };
     const entries = this.classic ? this.classicTabs().map(t => ({ name: t.name, icon: t.icon, open: () => { this.ctab = t.name; this.draw(); } }))
-      : ['Setup', 'Map', 'Combat', 'Party', 'Loot', 'Items', 'Supplies', 'Town', 'Quest', 'Stall', 'Alchemy', 'Trade', 'Wardrobe', 'Settings'].map(name => ({ name, icon: icons[name], open: () => { this.current = name; this.draw(); } }));
+      : [...(this.mobile ? ['Auto'] : []), 'Setup', 'Map', 'Combat', 'Party', 'Loot', 'Items', 'Supplies', 'Town', 'Quest', 'Stall', 'Alchemy', 'Trade', 'Wardrobe', 'Settings'].map(name => ({ name, icon: icons[name], open: () => { this.current = name; this.draw(); } }));
     // Page icons are the game's own action-bar icons; they show only in the wide and classic windows' page lists.
     for (const entry of entries) {
       const tab = this.button(entry.name, entry.open);
@@ -1608,7 +1765,7 @@ const UI = {
     Reports.render();
     const diagnosticState = Diagnostics.sample();
     if (this.waitNote) this.waitNote.textContent = this.waitNote.title = Diagnostics.lines(diagnosticState);
-    this.updateOrb(); this.updateWide(); this.updateRunLed();
+    this.updateOrb(); this.updateWide(); this.updateRunLed(); this.updateFeed?.();
     if (this.townNote) this.townNote.textContent = Town.status();
     if (this.sellStarNote?.isConnected) { this.sellStarNote.textContent = SellStar.message; this.sellStarButton.textContent = SellStar.run ? 'Stop selling' : 'Sell all Star gear in warehouse'; }
     if (this.is('Settings') && AutoMastery.note) AutoMastery.note.textContent = AutoMastery.status();

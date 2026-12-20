@@ -249,6 +249,14 @@ private fun BotPage(model: GameModel, host: PanelHost) {
         ) { Text("Town") }
     }
 
+    SettingsGroup("Automation") {
+        ActionRow(
+            title = "Auto hunt",
+            subtitle = "Check your spot, resume on entry and retry temporary stops.",
+            trailing = "›",
+        ) { model.openAutoHunt() }
+    }
+
     // Session stats
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("This session", style = MaterialTheme.typography.labelMedium, color = SroColors.GoldPrimary, modifier = Modifier.padding(start = 4.dp))
@@ -368,6 +376,16 @@ private fun FarmPage(model: GameModel) {
         onFarmHereForMob = model::farmHere,
         onClearMobFilter = model::clearMobFilter,
         onRefresh = model::refreshFarm,
+        monsterAtlas = model.monsterAtlas,
+        monsterQuery = model.monsterQuery,
+        monsters = model.monsters,
+        selectedMonster = model.selectedMonster,
+        monsterAreas = model.monsterAreas,
+        onMonsterTabOpen = model::refreshMonsters,
+        onMonsterQueryChange = model::setMonsterSearch,
+        onSelectMonster = model::selectMonster,
+        onClearMonster = model::clearMonster,
+        onHuntMonster = model::huntMonster,
     )
 }
 

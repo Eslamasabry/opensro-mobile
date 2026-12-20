@@ -59,6 +59,9 @@ import com.opensro.mobile.model.BotActionFeedback
 import com.opensro.mobile.model.BotLiveStatus
 import com.opensro.mobile.model.FarmSpotInfo
 import com.opensro.mobile.model.FarmTownOption
+import com.opensro.mobile.model.MonsterArea
+import com.opensro.mobile.model.MonsterAtlasState
+import com.opensro.mobile.model.MonsterInfo
 import com.opensro.mobile.model.NearbyMobInfo
 import kotlin.math.roundToInt
 
@@ -85,8 +88,19 @@ fun GoldFarmContent(
     onFarmHereForMob: (String) -> Unit,
     onClearMobFilter: () -> Unit,
     onRefresh: () -> Unit,
+    monsterAtlas: MonsterAtlasState = MonsterAtlasState(),
+    monsterQuery: String = "",
+    monsters: List<MonsterInfo> = emptyList(),
+    selectedMonster: MonsterInfo? = null,
+    monsterAreas: List<MonsterArea> = emptyList(),
+    onMonsterTabOpen: () -> Unit = {},
+    onMonsterQueryChange: (String) -> Unit = {},
+    onSelectMonster: (MonsterInfo) -> Unit = {},
+    onClearMonster: () -> Unit = {},
+    onHuntMonster: (MonsterArea) -> Unit = {},
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { onMonsterTabOpen() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (status != null && !status.inWorld) {
@@ -113,14 +127,15 @@ fun GoldFarmContent(
             }
         }
 
-        val tabs = listOf("Spots", if (nearbyMobs.isNotEmpty()) "Nearby (${nearbyMobs.size})" else "Nearby")
+        val tabs = listOf("Monster", "Spots", if (nearbyMobs.isNotEmpty()) "Nearby (${nearbyMobs.size})" else "Nearby")
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { index, label ->
                 SegmentedButton(
                     selected = selectedTab == index,
                     onClick = {
                         selectedTab = index
-                        if (index == 1) onRefresh()
+                        if (index == 0) onMonsterTabOpen()
+                        if (index == 2) onRefresh()
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
                     colors = SegmentedButtonDefaults.colors(
@@ -137,6 +152,20 @@ fun GoldFarmContent(
         }
 
         if (selectedTab == 0) {
+            MonsterHuntTab(
+                status = status,
+                atlas = monsterAtlas,
+                query = monsterQuery,
+                monsters = monsters,
+                selected = selectedMonster,
+                areas = monsterAreas,
+                onQueryChange = onMonsterQueryChange,
+                onSelect = onSelectMonster,
+                onClear = onClearMonster,
+                onHunt = onHuntMonster,
+                onRetry = onMonsterTabOpen,
+            )
+        } else if (selectedTab == 1) {
             SpotsFarmTab(
                 status = status,
                 spots = spots,
@@ -162,6 +191,178 @@ fun GoldFarmContent(
                 onClearMobFilter = onClearMobFilter,
             )
         }
+    }
+}
+
+private fun distanceText(distM: Int): String = when {
+    distM < 0 -> "another area"
+    distM >= 1000 -> "%.1f km".format(distM / 1000f)
+    else -> "$distM m"
+}
+
+/** Pick a monster from the server's spawn atlas, then one of its best areas; the bot gets there and hunts only it. */
+@Composable
+private fun MonsterHuntTab(
+    status: BotLiveStatus?,
+    atlas: MonsterAtlasState,
+    query: String,
+    monsters: List<MonsterInfo>,
+    selected: MonsterInfo?,
+    areas: List<MonsterArea>,
+    onQueryChange: (String) -> Unit,
+    onSelect: (MonsterInfo) -> Unit,
+    onClear: () -> Unit,
+    onHunt: (MonsterArea) -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (atlas.hunting.isNotBlank()) {
+            Text(
+                text = "Hunting: ${atlas.hunting}" + (status?.stateText?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = SroColors.GoldPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!atlas.ready) {
+            Text(
+                text = when {
+                    atlas.error.isNotBlank() -> atlas.error
+                    else -> "Loading the monster list from the server…"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (atlas.error.isNotBlank()) SroColors.Danger else SroColors.TextMuted,
+            )
+            FarmCompactButton("Try again", onClick = onRetry)
+            return@Column
+        }
+        if (selected == null) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search ${atlas.count} monsters") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = SroColors.GoldPrimary,
+                    unfocusedBorderColor = SroColors.GoldDim,
+                    focusedTextColor = SroColors.TextPrimary,
+                    unfocusedTextColor = SroColors.TextPrimary,
+                ),
+            )
+            Text(
+                text = if (query.isBlank()) "Closest to your level first. Tap one to see where it spawns." else "Tap a monster to see where it spawns.",
+                style = MaterialTheme.typography.labelSmall,
+                color = SroColors.TextMuted,
+            )
+            if (monsters.isEmpty()) {
+                Text("No monster matches.", style = MaterialTheme.typography.bodySmall, color = SroColors.TextMuted)
+            }
+            monsters.forEach { m ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SroColors.SurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth().clickable { onSelect(m) },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = m.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SroColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val lvGap = (status?.level ?: 0).let { if (it > 0) m.level - it else 0 }
+                        Text(
+                            text = "Lv.${m.level} · ${m.spawns} spawns",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                lvGap >= 8 -> SroColors.Danger
+                                lvGap <= -10 -> SroColors.TextMuted
+                                else -> SroColors.IceSecondary
+                            },
+                        )
+                    }
+                }
+            }
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${selected.name} · Lv.${selected.level}",
+                style = MaterialTheme.typography.titleSmall,
+                color = SroColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            FarmCompactButton("Change", onClick = onClear)
+        }
+        Text(
+            text = "BEST SPAWN AREAS",
+            style = MaterialTheme.typography.labelMedium,
+            color = SroColors.GoldPrimary,
+            fontWeight = FontWeight.Bold,
+        )
+        if (areas.isEmpty()) {
+            Text("Working out the spawn areas…", style = MaterialTheme.typography.bodySmall, color = SroColors.TextMuted)
+        }
+        areas.forEach { area ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SroColors.SurfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, if (area.index == 0) SroColors.GoldPrimary else SroColors.GoldDim.copy(alpha = 0.45f)),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = (if (area.index == 0) "Best · " else "Area ${area.index + 1} · ") + "${area.spawns} spawns" +
+                                (if (area.town.isNotBlank()) " · near ${area.town}" else ""),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SroColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${area.purityPct}% this monster · ${distanceText(area.distM)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SroColors.TextMuted,
+                        )
+                        if (area.danger > 0) {
+                            Text(
+                                text = "${area.danger} much stronger spawns nearby",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SroColors.Danger,
+                            )
+                        }
+                        Text(
+                            text = if (area.teleport.isNotBlank()) "⚡ ${area.teleport}" else "Walks there",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (area.teleport.isNotBlank()) SroColors.GoldPrimary else SroColors.IceSecondary,
+                        )
+                    }
+                    Button(
+                        onClick = { onHunt(area) },
+                        colors = ButtonDefaults.buttonColors(containerColor = SroColors.GoldPrimary, contentColor = SroColors.Background),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text("Hunt", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        Text(
+            text = "The bot hunts only ${selected.name} there, with town trips on. On arrival it saves the spot to your reverse scroll, so later returns go straight back.",
+            style = MaterialTheme.typography.labelSmall,
+            color = SroColors.TextMuted,
+        )
     }
 }
 

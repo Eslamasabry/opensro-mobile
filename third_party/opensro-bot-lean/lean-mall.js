@@ -140,6 +140,8 @@ const MallBuyer = {
     const p = this.pending;
     if (p) {
       const s = this.state(), count = p.countFn();
+      const buyer = buyers.find(b => b.ref === p.ref);
+      if (buyer && count >= buyer.target) this.goals.delete(p.ref);
       // A refusal bumps the revision exactly like a delivery does, with the error set — so the error decides
       // which one it was. An error left over from an earlier refusal does not: its revision is already behind.
       if (s && !s.pending && s.revision > p.revision) {
@@ -183,7 +185,9 @@ const MallBuyer = {
       // Reaching the low mark (the panel's "low stock ≤") arms a refill all the way to the target, like the
       // merchant restock's low/target pair.
       if (count <= b.low) this.goals.set(b.ref, b.target);
-      if (count >= (this.goals.get(b.ref) ?? 0)) continue;
+      // Close a completed refill. Consumption above the low mark must not start another paid order.
+      const goal = Math.min(this.goals.get(b.ref) ?? 0, b.target);
+      if (!(goal > count)) { this.goals.delete(b.ref); continue; }
       const offer = this.offerFor(b.ref);
       if (!offer) { this.message = this.skipped = 'No Item mall offer for ' + b.label + ' right now.'; continue; }
       const price = Number(offer.silk) || 0;

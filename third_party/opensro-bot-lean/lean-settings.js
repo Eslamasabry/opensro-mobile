@@ -76,7 +76,7 @@ const DEFAULT_PROFILE = {
     antiStuck: { enabled: true, minutes: 3, maxRecoveries: 3, recall: false },
     detour: { enabled: true, stallMs: 2500 },
     trap: { enabled: true, seconds: 20, recall: false, diagnostics: false },
-    onDeath: 'stop', stopNoHpPotion: false, stopInvFull: false, autoStart: false, retry: false,
+    onDeath: 'stop', stopNoHpPotion: false, stopInvFull: false, autoStart: false, retry: false, supervise: false,
     playerAlert: { enabled: false, radius: 250, pause: false }, manualPauseS: 6,
   },
   // Discord session reports (lean-reporter.js). The webhook URL is a secret and lives in Store, never here.

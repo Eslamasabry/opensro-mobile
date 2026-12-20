@@ -3,6 +3,9 @@ package com.opensro.mobile.input
 import com.opensro.mobile.model.BotActionFeedback
 import com.opensro.mobile.model.BotLiveStatus
 import com.opensro.mobile.model.FarmSpotInfo
+import com.opensro.mobile.model.MonsterArea
+import com.opensro.mobile.model.MonsterAtlasState
+import com.opensro.mobile.model.MonsterInfo
 import com.opensro.mobile.model.NearbyMobInfo
 
 object GoldFarmBridge {
@@ -64,6 +67,51 @@ object GoldFarmBridge {
 
     fun clearMobFilterJs(): String =
         wrapGoldFarmCall("window.SROLean.goldFarm.clearMobFilter()", fallbackJson = "null")
+
+    fun monsterAtlasJs(): String =
+        wrapGoldFarmCall("window.SROLean.goldFarm.monsterAtlas()", fallbackJson = "null")
+
+    fun monstersJs(query: String, limit: Int = 60): String =
+        wrapGoldFarmCall("window.SROLean.goldFarm.monsters(\"${escapeJsString(query)}\",0,$limit)", fallbackJson = "[]")
+
+    fun monsterAreasJs(id: Int, limit: Int = 5): String =
+        wrapGoldFarmCall("window.SROLean.goldFarm.monsterAreas($id,$limit)", fallbackJson = "[]")
+
+    fun huntMonsterJs(id: Int, areaIndex: Int, sellGear: Boolean): String =
+        wrapGoldFarmAction("window.SROLean.goldFarm.huntMonster($id,$areaIndex,{sellGear:$sellGear})")
+
+    fun parseMonsterAtlas(raw: String?): MonsterAtlasState {
+        val obj = parseJsonObject(raw) ?: return MonsterAtlasState(error = "Open the game with NIX Bot enabled first.")
+        return MonsterAtlasState(
+            ready = obj.bool("ready"),
+            loading = obj.bool("loading"),
+            error = obj.str("error"),
+            count = obj.int("count"),
+            hunting = obj.str("hunting"),
+        )
+    }
+
+    fun parseMonsters(raw: String?): List<MonsterInfo> =
+        (parseJsonArray(raw) ?: emptyList()).mapNotNull { item ->
+            val obj = item as? Map<*, *> ?: return@mapNotNull null
+            MonsterInfo(id = obj.int("id"), name = obj.str("name", "Monster"), level = obj.int("level"), spawns = obj.int("spawns"))
+        }
+
+    fun parseMonsterAreas(raw: String?): List<MonsterArea> =
+        (parseJsonArray(raw) ?: emptyList()).mapNotNull { item ->
+            val obj = item as? Map<*, *> ?: return@mapNotNull null
+            MonsterArea(
+                index = obj.int("index"),
+                spawns = obj.int("spawns"),
+                otherSpawns = obj.int("otherSpawns"),
+                danger = obj.int("danger"),
+                purityPct = obj.int("purityPct"),
+                distM = obj.int("distM", -1),
+                radius = obj.int("radius"),
+                town = obj.str("town"),
+                teleport = obj.str("teleport"),
+            )
+        }
 
     fun goToTownJs(): String =
         wrapGoldFarmAction("window.SROLean.goldFarm.goToTown()")

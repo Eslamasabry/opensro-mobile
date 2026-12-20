@@ -19,5 +19,11 @@ object BotCommands {
     fun setWindow(visible: Boolean): String =
         call("return JSON.stringify({ok:true,visible:!!L.mobile.setWindow($visible)});")
 
+    val OPEN_AUTO = call(
+        "var visible=!!L.mobile.setWindow(true);" +
+            "if(visible){L.ui.show('Auto');L.ui.body.scrollTop=0;}" +
+            "return JSON.stringify({ok:visible,visible:visible});"
+    )
+
     val WINDOW_VISIBLE: String = call("return JSON.stringify({ok:true,visible:!!L.mobile.windowVisible()});")
 }

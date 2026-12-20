@@ -372,6 +372,9 @@ const GoldFarm = {
 
     Settings.saveProfile();
     UI.draw();
+    // Mobile fork: Monster hunt saves the spot here and does its own travel.
+    if (opts.noTravel) return { ok: true, message: 'Hunting spot saved.' };
+    Settings.profile.monsterHunt = null; // a plain farm spot is not a monster hunt
     if (typeof RunIntent !== 'undefined') RunIntent.set(true);
 
     const d = dist2D(pose, H.center);
